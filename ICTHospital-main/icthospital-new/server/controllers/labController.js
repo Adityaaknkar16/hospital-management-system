@@ -1,0 +1,381 @@
+const LabOrder = require('../models/LabOrder');
+const LabCategory = require('../models/LabCategory');
+const Patient = require('../models/Patient');
+const Doctor = require('../models/Doctor');
+const User = require('../models/User');
+const { emitToRole, emitToPatient, emitToAll, notifyUser } = require('../config/socket');
+const { logAuditAction } = require('../middleware/audit');
+
+exports.getLabOrders = async (req, res) => {
+  try {
+    const { status, sample_status, patient, doctor, payment_status } = req.query;
+    const filter = {};
+    if (status) filter.status = status;
+    if (sample_status) filter.sample_status = sample_status;
+    if (patient) filter.patient = patient;
+    if (doctor) filter.doctor = doctor;
+    if (payment_status) filter.payment_status = payment_status;
+
+    const orders = await LabOrder.find(filter)
+      .populate('patient', 'name patient_id phone age sex bloodgroup')
+      .populate('doctor', 'name department room_number')
+      .sort({ createdAt: -1 });
+
+    res.json({ success: true, count: orders.length, data: orders });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.getLabOrderById = async (req, res) => {
+  try {
+    const order = await LabOrder.findById(req.params.id)
+      .populate('patient')
+      .populate('doctor');
+    if (!order) return res.status(404).json({ success: false, message: 'Lab order not found' });
+    res.json({ success: true, data: order });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.createLabOrder = async (req, res) => {
+  try {
+    const {
+      patient,
+      doctor,
+      appointment_id,
+      date,
+      priority = 'routine',
+      instructions = '',
+      tests = [],
+      report_summary = '',
+      room_number = 'Lab Diagnostics - Room 108',
+      slot_time = '9:00 AM - 5:00 PM',
+    } = req.body;
+
+    const [patientDoc, doctorDoc] = await Promise.all([
+      Patient.findById(patient),
+      Doctor.findById(doctor),
+    ]);
+
+    if (!patientDoc || !doctorDoc) {
+      return res.status(404).json({ success: false, message: 'Patient or Doctor not found' });
+    }
+
+    const total = tests.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+
+    const order = await LabOrder.create({
+      patient,
+      patient_name: patientDoc.name,
+      doctor,
+      doctor_name: doctorDoc.name,
+      appointment_id: appointment_id || null,
+      date: date || new Date().toISOString().split('T')[0],
+      priority,
+      instructions,
+      room_number,
+      slot_time,
+      tests: tests || [],
+      total_amount: total,
+      report_summary: report_summary || '',
+      status: 'pending',
+      sample_status: 'ordered',
+      payment_status: 'unpaid',
+    });
+
+    // Real-time broadcasts
+    // 1. Alert Lab Technicians
+    emitToRole('laboratorist', 'lab:new_order', {
+      orderId: order._id,
+      order_number: order.order_number,
+      patient_name: patientDoc.name,
+      testCount: order.tests.length,
+      priority: order.priority,
+    });
+
+    // 2. Alert Patient App
+    emitToPatient(patientDoc._id, 'lab:order_placed', {
+      orderId: order._id,
+      order_number: order.order_number,
+      tests: order.tests.map((t) => t.test_name),
+      room_number: order.room_number,
+      slot_time: order.slot_time,
+      total_amount: order.total_amount,
+    });
+
+    // 3. In-app notification
+    const patientUser = await User.findOne({ patient_id: patientDoc._id });
+    if (patientUser) {
+      await notifyUser({
+        userId: patientUser._id,
+        title: `Lab Investigation Ordered: ${order.order_number}`,
+        message: `Dr. ${doctorDoc.name} ordered ${order.tests.length} tests. Please report to ${order.room_number}.`,
+        type: 'info',
+        link: '/portal/lab-reports',
+      });
+    }
+
+    await logAuditAction({
+      userId: req.user?._id,
+      action: 'doctor_order_lab_tests',
+      module: 'clinical',
+      details: `Ordered ${order.tests.length} tests (${order.order_number}) for ${patientDoc.name}`,
+      entityId: order._id,
+      entityType: 'LabOrder',
+      req,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Laboratory request ${order.order_number} submitted successfully`,
+      data: order,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.updateSampleStatus = async (req, res) => {
+  try {
+    const { sample_status } = req.body;
+    const order = await LabOrder.findById(req.params.id)
+      .populate('patient')
+      .populate('doctor');
+
+    if (!order) return res.status(404).json({ success: false, message: 'Lab order not found' });
+
+    order.sample_status = sample_status;
+    if (sample_status === 'sample_collected') {
+      order.sample_collected_at = new Date();
+      order.sample_collected_by = req.user ? `${req.user.firstname} ${req.user.lastname}` : 'Lab Staff';
+    }
+
+    await order.save();
+
+    // Broadcast status update
+    emitToPatient(order.patient._id, 'lab:status_changed', {
+      order_number: order.order_number,
+      sample_status,
+      timestamp: new Date(),
+    });
+    emitToRole('doctor', 'lab:status_changed', {
+      order_number: order.order_number,
+      sample_status,
+    });
+
+    await logAuditAction({
+      userId: req.user?._id,
+      action: 'lab_sample_status_update',
+      module: 'clinical',
+      details: `Updated sample status of ${order.order_number} to ${sample_status}`,
+      entityId: order._id,
+      entityType: 'LabOrder',
+      req,
+    });
+
+    res.json({ success: true, message: `Sample status updated to ${sample_status}`, data: order });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.saveResults = async (req, res) => {
+  try {
+    const order = await LabOrder.findById(req.params.id)
+      .populate('patient')
+      .populate('doctor');
+
+    if (!order) return res.status(404).json({ success: false, message: 'Lab order not found' });
+
+    const { tests, report_summary, report_file_url } = req.body;
+    if (tests && Array.isArray(tests)) {
+      order.tests = tests;
+    }
+    if (report_summary !== undefined) {
+      order.report_summary = report_summary;
+    }
+    if (report_file_url) {
+      order.report_file_url = report_file_url;
+    }
+
+    const allCompleted = order.tests.length > 0 && order.tests.every((t) => t.status === 'completed' && t.result);
+    const anyCompleted = order.tests.some((t) => t.status === 'completed' || t.result);
+
+    if (allCompleted) {
+      order.status = 'completed';
+      order.sample_status = 'completed';
+      order.report_date = new Date().toISOString().split('T')[0];
+    } else if (anyCompleted) {
+      order.status = 'part-reported';
+      order.sample_status = 'processing';
+    }
+
+    await order.save();
+
+    // If report is completed, notify patient and ordering doctor
+    if (order.status === 'completed') {
+      emitToPatient(order.patient._id, 'lab:report_ready', {
+        order_number: order.order_number,
+        payment_status: order.payment_status,
+      });
+
+      const patientUser = await User.findOne({ patient_id: order.patient._id });
+      if (patientUser) {
+        await notifyUser({
+          userId: patientUser._id,
+          title: `Diagnostic Report Ready: ${order.order_number}`,
+          message: `Your laboratory test results are now compiled and available in your portal.`,
+          type: 'success',
+          link: '/portal/lab-reports',
+        });
+      }
+    }
+
+    await logAuditAction({
+      userId: req.user?._id,
+      action: 'lab_results_saved',
+      module: 'clinical',
+      details: `Saved results for ${order.order_number}. Overall Status: ${order.status}`,
+      entityId: order._id,
+      entityType: 'LabOrder',
+      req,
+    });
+
+    res.json({ success: true, message: 'Lab results saved successfully', data: order });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.emergencyOverride = async (req, res) => {
+  try {
+    const { reason } = req.body;
+    if (!reason || !reason.trim()) {
+      return res.status(400).json({ success: false, message: 'Clinical emergency justification reason is mandatory.' });
+    }
+
+    const order = await LabOrder.findById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: 'Lab order not found' });
+
+    order.emergency_override = {
+      is_overridden: true,
+      overridden_by: req.user?._id,
+      overridden_by_name: req.user ? `${req.user.firstname} ${req.user.lastname} (${req.user.group})` : 'Authorized Staff',
+      override_reason: reason.trim(),
+      overridden_at: new Date(),
+    };
+
+    await order.save();
+
+    await logAuditAction({
+      userId: req.user?._id,
+      action: 'lab_emergency_override',
+      module: 'clinical',
+      details: `Emergency override granted for Lab Order ${order.order_number}: ${reason.trim()}`,
+      entityId: order._id,
+      entityType: 'LabOrder',
+      req,
+    });
+
+    res.json({
+      success: true,
+      message: `Emergency override authorized for ${order.order_number}. Diagnostic results are now unlocked.`,
+      data: order,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.getReportAccess = async (req, res) => {
+  try {
+    const order = await LabOrder.findById(req.params.id)
+      .populate('patient')
+      .populate('doctor');
+
+    if (!order) return res.status(404).json({ success: false, message: 'Lab order not found' });
+
+    const isPaid = order.payment_status === 'paid' || order.payment_status === 'exempt';
+    const isOverridden = order.emergency_override?.is_overridden === true;
+    const isDoctorOrStaff = req.user && ['admin', 'doctor', 'nurse', 'laboratorist'].includes(req.user.group);
+
+    // Patients cannot access unless paid or clinically overridden
+    if (!isPaid && !isOverridden && !isDoctorOrStaff) {
+      return res.status(403).json({
+        success: false,
+        paymentRequired: true,
+        message: 'Laboratory investigation fee is unpaid. Complete payment or request clinical override to view results.',
+        total_amount: order.total_amount,
+        order_number: order.order_number,
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        order_number: order.order_number,
+        patient: order.patient,
+        doctor: order.doctor,
+        date: order.date,
+        report_date: order.report_date,
+        report_summary: order.report_summary,
+        tests: order.tests,
+        status: order.status,
+        emergency_override: order.emergency_override,
+        isUnlocked: true,
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.deleteLabOrder = async (req, res) => {
+  try {
+    const order = await LabOrder.findByIdAndDelete(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: 'Lab order not found' });
+    res.json({ success: true, message: 'Lab order deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.getCatalogue = async (req, res) => {
+  try {
+    const catalogue = await LabCategory.find().sort({ category: 1 });
+    res.json({ success: true, count: catalogue.length, data: catalogue });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.createCatalogueItem = async (req, res) => {
+  try {
+    const item = await LabCategory.create(req.body);
+    res.status(201).json({ success: true, message: 'Test catalogue item added', data: item });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.updateCatalogueItem = async (req, res) => {
+  try {
+    const item = await LabCategory.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!item) return res.status(404).json({ success: false, message: 'Catalogue item not found' });
+    res.json({ success: true, message: 'Test catalogue item updated', data: item });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.deleteCatalogueItem = async (req, res) => {
+  try {
+    const item = await LabCategory.findByIdAndDelete(req.params.id);
+    if (!item) return res.status(404).json({ success: false, message: 'Catalogue item not found' });
+    res.json({ success: true, message: 'Test catalogue item removed' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+

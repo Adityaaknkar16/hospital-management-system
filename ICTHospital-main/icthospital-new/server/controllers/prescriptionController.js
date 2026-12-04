@@ -1,0 +1,178 @@
+const Prescription = require('../models/Prescription');
+const Patient = require('../models/Patient');
+const Doctor = require('../models/Doctor');
+const User = require('../models/User');
+const { emitToRole, emitToPatient, notifyUser } = require('../config/socket');
+const { logAuditAction } = require('../middleware/audit');
+
+exports.getPrescriptions = async (req, res) => {
+  try {
+    const { patient, doctor, date, dispense_status } = req.query;
+    const filter = {};
+    if (patient) filter.patient = patient;
+    if (doctor) filter.doctor = doctor;
+    if (date) filter.date = date;
+    if (dispense_status) filter.dispense_status = dispense_status;
+
+    const prescriptions = await Prescription.find(filter)
+      .populate('patient', 'name patient_id phone age sex bloodgroup')
+      .populate('doctor', 'name department room_number')
+      .sort({ createdAt: -1 });
+
+    res.json({ success: true, count: prescriptions.length, data: prescriptions });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.getPrescriptionById = async (req, res) => {
+  try {
+    const prescription = await Prescription.findById(req.params.id)
+      .populate('patient')
+      .populate('doctor');
+    if (!prescription) return res.status(404).json({ success: false, message: 'Prescription not found' });
+    res.json({ success: true, data: prescription });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.createPrescription = async (req, res) => {
+  try {
+    const {
+      patient,
+      doctor,
+      appointment_id,
+      date,
+      symptom,
+      diagnosis,
+      advice,
+      note,
+      validity,
+      outcome = 'continue_opd',
+      follow_up_date,
+      admission_recommended = false,
+      admission_department = '',
+      admission_urgency = 'routine',
+      items = [],
+    } = req.body;
+
+    const [patientDoc, doctorDoc] = await Promise.all([
+      Patient.findById(patient),
+      Doctor.findById(doctor),
+    ]);
+
+    if (!patientDoc || !doctorDoc) {
+      return res.status(404).json({ success: false, message: 'Patient or Doctor not found' });
+    }
+
+    const prescription = await Prescription.create({
+      patient,
+      patient_name: patientDoc.name,
+      doctor,
+      doctor_name: doctorDoc.name,
+      appointment_id: appointment_id || null,
+      date: date || new Date().toISOString().split('T')[0],
+      symptom,
+      diagnosis,
+      advice,
+      note,
+      validity: validity || 30,
+      outcome,
+      follow_up_date: follow_up_date || '',
+      admission_recommended: outcome === 'recommend_admission' || admission_recommended,
+      admission_department: admission_department || doctorDoc.department,
+      admission_urgency,
+      dispense_status: 'pending',
+      items,
+    });
+
+    // Real-time broadcasts
+    // 1. Notify Pharmacy Panel of new digital prescription awaiting dispensing
+    emitToRole('pharmacist', 'prescription:new', {
+      prescriptionId: prescription._id,
+      patient_id: patientDoc.patient_id,
+      patient_name: patientDoc.name,
+      doctor_name: doctorDoc.name,
+      date: prescription.date,
+      itemCount: prescription.items.length,
+    });
+
+    // 2. Push prescription alert to Patient App
+    emitToPatient(patientDoc._id, 'prescription:issued', {
+      prescriptionId: prescription._id,
+      doctor_name: doctorDoc.name,
+      advice: prescription.advice,
+      items: prescription.items,
+    });
+
+    // 3. In-app notification to patient user account
+    const patientUser = await User.findOne({ patient_id: patientDoc._id });
+    if (patientUser) {
+      await notifyUser({
+        userId: patientUser._id,
+        title: `Digital Prescription from Dr. ${doctorDoc.name}`,
+        message: `Your prescription has been finalized with ${prescription.items.length} prescribed medications.`,
+        type: 'success',
+        link: '/portal/prescriptions',
+      });
+    }
+
+    // 4. If admission recommended, notify Nursing Supervisor and Bed Ward
+    if (prescription.admission_recommended) {
+      emitToRole('nurse', 'admission:recommended', {
+        prescriptionId: prescription._id,
+        patient_id: patientDoc.patient_id,
+        patient_name: patientDoc.name,
+        department: prescription.admission_department,
+        urgency: prescription.admission_urgency,
+      });
+      emitToRole('nursing_supervisor', 'admission:recommended', {
+        prescriptionId: prescription._id,
+        patient_id: patientDoc.patient_id,
+        patient_name: patientDoc.name,
+        department: prescription.admission_department,
+        urgency: prescription.admission_urgency,
+      });
+    }
+
+    await logAuditAction({
+      userId: req.user?._id,
+      action: 'doctor_prescribe_medication',
+      module: 'clinical',
+      details: `Prescribed ${prescription.items.length} medications for ${patientDoc.name} (${patientDoc.patient_id}). Outcome: ${outcome}`,
+      entityId: prescription._id,
+      entityType: 'Prescription',
+      req,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Prescription finalized and pushed to Patient Portal & Pharmacy',
+      data: prescription,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.updatePrescription = async (req, res) => {
+  try {
+    const prescription = await Prescription.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!prescription) return res.status(404).json({ success: false, message: 'Prescription not found' });
+
+    res.json({ success: true, message: 'Prescription updated successfully', data: prescription });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.deletePrescription = async (req, res) => {
+  try {
+    const prescription = await Prescription.findByIdAndDelete(req.params.id);
+    if (!prescription) return res.status(404).json({ success: false, message: 'Prescription not found' });
+    res.json({ success: true, message: 'Prescription deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
