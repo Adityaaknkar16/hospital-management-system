@@ -338,6 +338,16 @@ const OpdQueue = () => {
     }
   };
 
+  const handleAwaitingReports = async (id) => {
+    try {
+      const res = await api.post(`/opd/${id}/awaiting-reports`);
+      setNotice(res.data?.message || 'Patient set to Awaiting Reports; doctor can call next patient.');
+      fetchQueue();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Error updating status');
+    }
+  };
+
   const handleBillVisit = async (item) => {
     try {
       const res = await api.post(`/opd/${item._id}/bill`, {});
@@ -924,21 +934,22 @@ const OpdQueue = () => {
                     <td>
                       <span className={`badge ${
                         item.status === 'in consultation' ? 'badge-info' :
+                        item.status === 'awaiting_reports' ? 'badge-primary' :
                         item.status === 'arrived' ? 'badge-warning' :
                         item.status === 'skipped' ? 'badge-secondary' : 'badge-secondary'
                       }`}>
-                        {item.status}
+                        {item.status === 'awaiting_reports' ? 'Awaiting Reports' : item.status}
                       </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        {item.status === 'confirmed' && (
+                        {['confirmed', 'pending'].includes(item.status) && (
                           <button type="button" className="btn btn-primary btn-sm" onClick={() => openCheckIn(item)}>
                             <HeartPulse size={14} />
                             <span>Check-in</span>
                           </button>
                         )}
-                        {['confirmed', 'arrived', 'skipped'].includes(item.status) && (
+                        {['confirmed', 'arrived', 'skipped', 'awaiting_reports'].includes(item.status) && (
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleCallIn(item._id)} title="Call In">
                             <PhoneCall size={14} color="#0284c7" />
                             <span>Call</span>
@@ -950,16 +961,27 @@ const OpdQueue = () => {
                             <span>Skip</span>
                           </button>
                         )}
-                        {['confirmed', 'arrived', 'skipped'].includes(item.status) && (
+                        {['confirmed', 'arrived', 'skipped', 'awaiting_reports'].includes(item.status) && (
                           <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => handleNoShow(item._id)} title="Mark as No Show" aria-label="Mark as No Show">
                             <UserX size={14} />
                           </button>
                         )}
                         {item.status === 'in consultation' && (
-                          <button type="button" className="btn btn-success btn-sm" onClick={() => handleDone(item._id)}>
-                            <CheckCircle size={14} />
-                            <span>Mark Done</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => handleAwaitingReports(item._id)}
+                              title="Send patient for lab/imaging tests while calling next"
+                            >
+                              <Clock size={14} color="#d97706" />
+                              <span>Awaiting Reports</span>
+                            </button>
+                            <button type="button" className="btn btn-success btn-sm" onClick={() => handleDone(item._id)}>
+                              <CheckCircle size={14} />
+                              <span>Mark Done</span>
+                            </button>
+                          </>
                         )}
                         <Link
                           to={`/consultations/visit/${item._id}`}

@@ -113,7 +113,7 @@ exports.createPrescription = async (req, res) => {
         userId: patientUser._id,
         title: `Digital Prescription from Dr. ${doctorDoc.name}`,
         message: `Your prescription has been finalized with ${prescription.items.length} prescribed medications.`,
-        type: 'success',
+        type: 'clinical',
         link: '/portal/prescriptions',
       });
     }

@@ -4,7 +4,18 @@ import { useSocket } from '../context/SocketContext';
 import { useNavigate } from 'react-router-dom';
 
 const NotificationBell = () => {
-  const { notifications, unreadCount, markAsRead, markAllAsRead, connected } = useSocket();
+  const {
+    notifications,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    connected,
+    pushSupported,
+    pushSubscribed,
+    pushStatusMsg,
+    enableWebPush,
+    disableWebPush,
+  } = useSocket();
   const [open, setOpen] = useState(false);
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
@@ -143,27 +154,45 @@ const NotificationBell = () => {
               )}
             </div>
 
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={markAllAsRead}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#0284c7',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.2rem',
-                }}
-              >
-                <CheckCheck size={14} />
-                <span>Mark all read</span>
-              </button>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              {pushSupported && (
+                <button
+                  type="button"
+                  onClick={() => (pushSubscribed ? disableWebPush() : enableWebPush())}
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                  title={pushStatusMsg || (pushSubscribed ? 'Disable browser Web Push' : 'Enable browser Web Push')}
+                >
+                  {pushSubscribed ? 'Push On' : 'Enable Push'}
+                </button>
+              )}
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={markAllAsRead}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#0284c7',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.2rem',
+                  }}
+                >
+                  <CheckCheck size={14} />
+                  <span>Mark all read</span>
+                </button>
+              )}
+            </div>
           </div>
+          {pushStatusMsg && (
+            <div style={{ padding: '0.35rem 1rem', fontSize: '0.72rem', color: '#475569', backgroundColor: '#f1f5f9', borderBottom: '1px solid #e2e8f0' }}>
+              {pushStatusMsg}
+            </div>
+          )}
 
           <div style={{ maxHeight: '380px', overflowY: 'auto' }}>
             {notifications.length > 0 ? (

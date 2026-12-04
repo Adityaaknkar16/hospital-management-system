@@ -7,31 +7,41 @@ const ServiceCategory = require('../models/ServiceCategory');
 const Invoice = require('../models/Invoice');
 const { priceFor } = require('../services/priceListService');
 const { calculateSharesForInvoice } = require('../services/shareCalculator');
+const User = require('../models/User');
 const { newRoomName, roomUrl } = require('../utils/telemedicine');
-const { emitToAll, emitToPatient, emitToRole, notifyUser } = require('../config/socket');
+const { computeFreeSlots } = require('../utils/slots');
+const { emitToRoles, emitToPatient, emitToRole, notifyUser } = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
 
-// Helper to broadcast queue updates across system
+const STAFF_QUEUE_ROLES = ['admin', 'doctor', 'nurse', 'nursing_supervisor', 'receptionist'];
+
+// Broadcast queue updates strictly to authenticated staff role rooms (never unauthenticated global broadcast)
 const broadcastQueueUpdate = (extraData = {}) => {
-  emitToAll('queue:updated', { timestamp: new Date(), ...extraData });
+  emitToRoles(STAFF_QUEUE_ROLES, 'queue:updated', { timestamp: new Date(), ...extraData });
 };
 
 exports.getQueue = async (req, res) => {
   try {
     const today = new Date().toISOString().split('T')[0];
     const { doctor, date, includeAll } = req.query;
+    const branchId = req.headers['x-branch-id'] || req.query.branch_id || null;
 
     const filter = {
       date: date || today,
     };
 
     if (includeAll === 'true') {
-      filter.status = { $in: ['confirmed', 'arrived', 'in consultation', 'skipped', 'no-show', 'completed'] };
+      filter.status = {
+        $in: ['pending', 'confirmed', 'arrived', 'in consultation', 'awaiting_reports', 'skipped', 'no-show', 'completed'],
+      };
     } else {
-      filter.status = { $in: ['confirmed', 'arrived', 'in consultation', 'skipped'] };
+      filter.status = { $in: ['confirmed', 'arrived', 'in consultation', 'awaiting_reports', 'skipped'] };
     }
 
     if (doctor) filter.doctor = doctor;
+    if (branchId) {
+      filter.$or = [{ branch_id: branchId }, { branch_id: null }];
+    }
 
     const queue = await Appointment.find(filter)
       .populate('patient', 'name patient_id age sex phone bloodgroup')
@@ -40,7 +50,16 @@ exports.getQueue = async (req, res) => {
 
     // Priority ordering: emergency (1), urgent (2), normal (3)
     const priorityWeight = { emergency: 1, urgent: 2, normal: 3 };
-    const statusWeight = { 'in consultation': 1, arrived: 2, confirmed: 3, skipped: 4, 'no-show': 5, completed: 6 };
+    const statusWeight = {
+      'in consultation': 1,
+      arrived: 2,
+      confirmed: 3,
+      awaiting_reports: 4,
+      skipped: 5,
+      pending: 6,
+      'no-show': 7,
+      completed: 8,
+    };
 
     queue.sort((a, b) => {
       const pA = priorityWeight[a.priority] || 3;
@@ -90,6 +109,7 @@ exports.walkIn = async (req, res) => {
       temprature: temprature || '',
       weight: weight || '',
       remarks: remarks || 'Walk-in patient',
+      branch_id: req.headers['x-branch-id'] || req.user?.branch_id || null,
     });
 
     broadcastQueueUpdate({ doctorId: doctor, appointmentId: appointment._id });
@@ -120,6 +140,7 @@ exports.checkIn = async (req, res) => {
     if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found' });
 
     appointment.status = 'arrived';
+    if (!appointment.checked_in_at) appointment.checked_in_at = new Date();
     if (req.body.b_p) appointment.b_p = req.body.b_p;
     if (req.body.pulse) appointment.pulse = req.body.pulse;
     if (req.body.temprature) appointment.temprature = req.body.temprature;
@@ -167,25 +188,21 @@ exports.callIn = async (req, res) => {
       called_at: appointment.called_at,
     };
 
-    // 1. Broadcast to all screens (TV board, reception, doctor station)
-    emitToAll('queue:called', callPayload);
+    // Emit to staff roles and targeted patient room (never broadcast globally to unrelated connections)
+    emitToRoles(STAFF_QUEUE_ROLES, 'queue:called', callPayload);
     broadcastQueueUpdate({ doctorId: appointment.doctor?._id });
 
-    // 2. Alert the specific patient
     if (appointment.patient?._id) {
       emitToPatient(appointment.patient._id, 'queue:called', callPayload);
-    }
-
-    // In-app notification
-    if (appointment.patient?._id) {
-      const patientUser = await require('../models/User').findOne({ patient_id: appointment.patient._id });
+      const patientUser = await User.findOne({ patient_id: appointment.patient._id });
       if (patientUser) {
         await notifyUser({
           userId: patientUser._id,
-          title: `Now Calling: Token #${appointment.token_no}`,
-          message: `Dr. ${appointment.doctor?.name} is ready for you in ${room}. Please proceed inside.`,
-          type: 'alert',
+          title: `You are next: Token #${appointment.token_no}`,
+          message: `${appointment.doctor?.name || appointment.doctor_name} is ready for you in ${room}. Please proceed inside.`,
+          type: 'queue',
           link: '/portal/bookings',
+          metadata: { appointmentId: appointment._id, token_no: appointment.token_no, room_number: room },
         });
       }
     }
@@ -258,11 +275,22 @@ exports.callNext = async (req, res) => {
       called_at: nextAppt.called_at,
     };
 
-    emitToAll('queue:called', callPayload);
+    emitToRoles(STAFF_QUEUE_ROLES, 'queue:called', callPayload);
     broadcastQueueUpdate({ doctorId: nextAppt.doctor?._id });
 
     if (nextAppt.patient?._id) {
       emitToPatient(nextAppt.patient._id, 'queue:called', callPayload);
+      const patientUser = await User.findOne({ patient_id: nextAppt.patient._id });
+      if (patientUser) {
+        await notifyUser({
+          userId: patientUser._id,
+          title: `You are next: Token #${nextAppt.token_no}`,
+          message: `${nextAppt.doctor?.name || nextAppt.doctor_name} is ready for you in ${room}. Please proceed inside.`,
+          type: 'queue',
+          link: '/portal/bookings',
+          metadata: { appointmentId: nextAppt._id, token_no: nextAppt.token_no, room_number: room },
+        });
+      }
     }
 
     await logAuditAction({
@@ -363,6 +391,42 @@ exports.setPriority = async (req, res) => {
     });
 
     res.json({ success: true, message: `Priority set to ${priority}`, data: appointment });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.awaitingReports = async (req, res) => {
+  try {
+    const appointment = await Appointment.findById(req.params.id);
+    if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found' });
+
+    appointment.status = 'awaiting_reports';
+    await appointment.save();
+
+    broadcastQueueUpdate({ doctorId: appointment.doctor, appointmentId: appointment._id });
+    if (appointment.patient) {
+      emitToPatient(appointment.patient, 'queue:updated', {
+        appointmentId: appointment._id,
+        status: 'awaiting_reports',
+      });
+    }
+
+    await logAuditAction({
+      userId: req.user?._id,
+      action: 'opd_awaiting_reports',
+      module: 'clinical',
+      details: `Marked Token #${appointment.token_no || '-'} (${appointment.patient_name}) as awaiting reports`,
+      entityId: appointment._id,
+      entityType: 'Appointment',
+      req,
+    });
+
+    res.json({
+      success: true,
+      message: `Token #${appointment.token_no || '-'} placed on Awaiting Reports; doctor can call next patient.`,
+      data: appointment,
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -611,63 +675,9 @@ exports.getFreeSlots = async (req, res) => {
     if (!doctor || !date) {
       return res.status(400).json({ success: false, message: 'doctor and date query parameters are required' });
     }
-
-    const doctorDoc = await Doctor.findById(doctor).lean();
-    if (!doctorDoc) return res.status(404).json({ success: false, message: 'Doctor not found' });
-
-    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const targetDate = new Date(`${date}T00:00:00`);
-    const weekday = dayNames[targetDate.getDay()];
-
-    const dayWindows = (doctorDoc.weekly_slots || []).filter((s) => s.day === weekday && s.active !== false);
-    if (dayWindows.length === 0) {
-      return res.json({ success: true, data: [], message: `No clinic hours configured for ${weekday}` });
-    }
-
-    const blocks = (doctorDoc.blocked_dates || []).filter((b) => b.date === date);
-    if (blocks.some((b) => !b.start_time && !b.end_time)) {
-      return res.json({ success: true, data: [], message: blocks[0].reason || 'Doctor unavailable on this date' });
-    }
-
-    const existing = await Appointment.find({
-      doctor,
-      date,
-      status: { $ne: 'cancelled' },
-    }).select('s_time e_time time_slot').lean();
-
-    const toMins = (hhmm) => {
-      const [h, m] = String(hhmm || '00:00').split(':').map(Number);
-      return h * 60 + m;
-    };
-    const toHHMM = (mins) =>
-      `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
-
-    const slots = [];
-    for (const win of dayWindows) {
-      const start = toMins(win.start_time);
-      const end = toMins(win.end_time);
-      const step = Math.max(5, Number(win.slot_duration) || doctorDoc.avg_consultation_mins || 15);
-
-      for (let t = start; t + step <= end; t += step) {
-        const s = toHHMM(t);
-        const e = toHHMM(t + step);
-        const isBlocked = blocks.some(
-          (b) => b.start_time && b.end_time && t < toMins(b.end_time) && t + step > toMins(b.start_time)
-        );
-        const isBooked = existing.some((a) => {
-          if (a.s_time && a.e_time) {
-            return t < toMins(a.e_time) && t + step > toMins(a.s_time);
-          }
-          return a.time_slot === `${s} - ${e}`;
-        });
-
-        if (!isBlocked && !isBooked) {
-          slots.push({ s_time: s, e_time: e, label: `${s} - ${e}` });
-        }
-      }
-    }
-
-    res.json({ success: true, data: slots });
+    const { notFound, slots, message } = await computeFreeSlots(doctor, date);
+    if (notFound) return res.status(404).json({ success: false, message: 'Doctor not found' });
+    res.json({ success: true, data: slots, ...(message ? { message } : {}) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

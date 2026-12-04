@@ -4,6 +4,7 @@ const Patient = require('../models/Patient');
 const PatientType = require('../models/PatientType');
 const Doctor = require('../models/Doctor');
 const DoctorShare = require('../models/DoctorShare');
+const Appointment = require('../models/Appointment');
 const { priceFor } = require('../services/priceListService');
 const { calculateSharesForInvoice } = require('../services/shareCalculator');
 const { isWriteOff } = require('../utils/paymentModes');
@@ -203,6 +204,16 @@ exports.recordPayment = async (req, res) => {
     });
 
     await invoice.save();
+
+    // If invoice settles a Pay-at-Counter portal booking, confirm the appointment and assign token
+    if (invoice.settlement === 'paid') {
+      const pendingAppt = await Appointment.findOne({ payment_id: invoice._id, status: 'pending' });
+      if (pendingAppt) {
+        pendingAppt.payment_status = 'paid';
+        pendingAppt.status = 'confirmed';
+        await pendingAppt.save();
+      }
+    }
 
     await logAuditAction({
       req,

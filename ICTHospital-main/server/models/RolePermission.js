@@ -6,7 +6,18 @@ const rolePermissionSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      enum: ['admin', 'doctor', 'nurse', 'accountant', 'receptionist', 'pharmacist', 'laboratorist'],
+      enum: [
+        'admin',
+        'doctor',
+        'nurse',
+        'nursing_supervisor',
+        'accountant',
+        'receptionist',
+        'pharmacist',
+        'laboratorist',
+        'housekeeping',
+        'patient',
+      ],
     },
     permissions: [{ type: String }],
   },
@@ -14,4 +25,3 @@ const rolePermissionSchema = new mongoose.Schema(
 );
 
 module.exports = mongoose.model('RolePermission', rolePermissionSchema);
-

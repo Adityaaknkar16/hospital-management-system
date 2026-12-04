@@ -37,7 +37,7 @@ const PatientHome = () => {
       const today = new Date().toISOString().split('T')[0];
       const bookings = bookingsRes.data.data || [];
       const todayActive = bookings.find(
-        (b) => b.date === today && ['confirmed', 'arrived', 'in consultation'].includes(b.status)
+        (b) => b.date === today && ['pending', 'confirmed', 'arrived', 'in consultation', 'awaiting_reports'].includes(b.status)
       );
       setActiveBooking(todayActive || bookings[0] || null);
     } catch (err) {

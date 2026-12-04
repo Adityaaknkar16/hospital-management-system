@@ -385,7 +385,7 @@ const Consultations = () => {
               Consultation: {patient?.name} ({patient?.patient_id})
             </h1>
             <p className="page-subtitle">
-              Dr. {doctor?.name} • Token #{visit?.token_no || '-'} • {visit?.date} • Status: {visitData?.consultation?.status || 'draft'}
+              Dr. {doctor?.name} ({visit?.room_number || doctor?.room_number || 'Room 101'}) • Token #{visit?.token_no || '-'} • {visit?.date} • Status: {visit?.status || visitData?.consultation?.status || 'draft'}
             </p>
           </div>
         </div>
@@ -397,6 +397,10 @@ const Consultations = () => {
           <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => handleSave('save')}>
             <Save size={16} />
             <span>Save Draft</span>
+          </button>
+          <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => handleSave('awaiting_reports')}>
+            <Clock size={16} color="#d97706" />
+            <span>Save &amp; Awaiting Reports</span>
           </button>
           <button type="button" className="btn btn-success" disabled={saving} onClick={() => handleSave('complete')}>
             <CheckCircle size={16} />

@@ -10,6 +10,18 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { getJwtSecret } = require('./jwt');
 
+let _pushService = null;
+const getPushService = () => {
+  if (!_pushService) {
+    try {
+      _pushService = require('../services/pushService');
+    } catch (e) {
+      _pushService = null;
+    }
+  }
+  return _pushService;
+};
+
 let io = null;
 
 const initSocket = (httpServer, corsOptions) => {
@@ -123,11 +135,14 @@ const emitToAll = (event, data) => {
 
 const notifyUser = async ({ userId, title, message, type = 'info', link = '', metadata = {} }) => {
   try {
+    const validTypes = ['info', 'warning', 'urgent', 'clinical', 'billing', 'queue', 'admission'];
+    const safeType = validTypes.includes(type) ? type : 'info';
+
     const notif = await Notification.create({
       recipient: userId,
       title,
       message,
-      type,
+      type: safeType,
       link,
       metadata,
     });
@@ -144,6 +159,11 @@ const notifyUser = async ({ userId, title, message, type = 'info', link = '', me
       });
     }
 
+    const push = getPushService();
+    if (push) {
+      push.sendPushToUser(userId, { title, message, link, type: safeType }).catch(() => {});
+    }
+
     return notif;
   } catch (error) {
     console.error('Error emitting user notification:', error.message);
@@ -153,11 +173,14 @@ const notifyUser = async ({ userId, title, message, type = 'info', link = '', me
 
 const notifyRole = async ({ role, title, message, type = 'info', link = '', metadata = {} }) => {
   try {
+    const validTypes = ['info', 'warning', 'urgent', 'clinical', 'billing', 'queue', 'admission'];
+    const safeType = validTypes.includes(type) ? type : 'info';
+
     if (io) {
       emitToRole(role, 'notification:new', {
         title,
         message,
-        type,
+        type: safeType,
         link,
         role,
         metadata,
@@ -172,11 +195,16 @@ const notifyRole = async ({ role, title, message, type = 'info', link = '', meta
         role,
         title,
         message,
-        type,
+        type: safeType,
         link,
         metadata,
       }));
       await Notification.insertMany(records, { ordered: false });
+
+      const push = getPushService();
+      if (push) {
+        push.sendPushToUsers(users.map((u) => u._id), { title, message, link, type: safeType }).catch(() => {});
+      }
     }
   } catch (error) {
     console.error(`Error emitting role notification for ${role}:`, error.message);

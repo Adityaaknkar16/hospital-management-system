@@ -1,15 +1,15 @@
 const Payment = require('../models/Payment');
+const PaymentGateway = require('../models/PaymentGateway');
 const { notifyUser, notifyRole } = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
 
 /**
- * Pluggable Payment Service - Mock Gateway Provider
- * Can easily be swapped with Stripe / Razorpay / PayPal SDK while keeping
- * the exact same application interface.
+ * Pluggable Payment Service
+ * Reads enabled gateways from PaymentGateway settings and creates Payment records.
  */
 class PaymentService {
   /**
-   * Process payment transaction
+   * Process payment transaction (returns created Payment inside optional Mongoose session)
    */
   async processPayment({
     amount,
@@ -19,37 +19,80 @@ class PaymentService {
     patient_name = '',
     user_id = null,
     payment_method = 'Mock Gateway',
+    gateway_provider = 'mock_hospital_gateway',
+    gateway_id = null,
+    simulate_failure = false,
     metadata = {},
     req = null,
+    session = null,
   }) {
     if (amount < 0) {
-      throw new Error('Payment amount cannot be negative');
+      const err = new Error('Payment amount cannot be negative');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    let resolvedProvider = gateway_provider || 'mock_hospital_gateway';
+    if (gateway_id) {
+      const gw = await PaymentGateway.findById(gateway_id).session(session || null);
+      if (!gw) {
+        const err = new Error('Selected payment gateway does not exist');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (gw.status !== 'enabled') {
+        const err = new Error(`Payment gateway "${gw.name}" is currently disabled`);
+        err.statusCode = 400;
+        throw err;
+      }
+      resolvedProvider = gw.name;
+    } else if (
+      gateway_provider &&
+      !['mock_hospital_gateway', 'counter', 'Mock Gateway'].includes(gateway_provider)
+    ) {
+      const gw = await PaymentGateway.findOne({ name: gateway_provider }).session(session || null);
+      if (gw && gw.status !== 'enabled') {
+        const err = new Error(`Payment gateway "${gw.name}" is currently disabled`);
+        err.statusCode = 400;
+        throw err;
+      }
+      if (gw) resolvedProvider = gw.name;
+    }
+
+    if (simulate_failure) {
+      const err = new Error('Payment authorization failed at gateway. Booking was not confirmed.');
+      err.statusCode = 402;
+      throw err;
     }
 
     const txId = `TXN-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
-    // Simulate instant gateway authorization
-    const payment = await Payment.create({
-      patient: patient_id,
-      patient_name,
-      user: user_id,
-      purpose,
-      reference_id: reference_id ? String(reference_id) : null,
-      amount,
-      currency: 'USD',
-      payment_method,
-      transaction_id: txId,
-      status: 'success',
-      gateway_provider: 'mock_hospital_gateway',
-      gateway_response: {
-        authorized: true,
-        gateway_ref: txId,
-        auth_code: Math.floor(100000 + Math.random() * 900000).toString(),
-        processed_at: new Date().toISOString(),
-      },
-      metadata,
-      paid_at: new Date(),
-    });
+    const [payment] = await Payment.create(
+      [
+        {
+          patient: patient_id,
+          patient_name,
+          user: user_id,
+          purpose,
+          reference_id: reference_id ? String(reference_id) : null,
+          amount,
+          currency: 'USD',
+          payment_method,
+          transaction_id: txId,
+          status: 'success',
+          gateway_provider: resolvedProvider,
+          gateway_response: {
+            authorized: true,
+            gateway_ref: txId,
+            auth_code: Math.floor(100000 + Math.random() * 900000).toString(),
+            processed_at: new Date().toISOString(),
+          },
+          metadata,
+          paid_at: new Date(),
+        },
+      ],
+      session ? { session } : undefined
+    );
 
     if (user_id) {
       await notifyUser({

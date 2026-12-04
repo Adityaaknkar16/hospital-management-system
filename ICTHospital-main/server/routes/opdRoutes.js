@@ -10,6 +10,7 @@ const {
   markNoShow,
   setPriority,
   done,
+  awaitingReports,
   getHistory,
   getVisitFees,
   storeVisitFee,
@@ -37,6 +38,7 @@ router.post('/:id/call-in', checkPermission('appointment_update'), callIn);
 router.post('/:id/skip', checkPermission('appointment_update'), skipPatient);
 router.post('/:id/no-show', checkPermission('appointment_update'), markNoShow);
 router.post('/:id/priority', checkPermission('appointment_update'), setPriority);
+router.post('/:id/awaiting-reports', checkPermission('opd_awaiting_reports'), awaitingReports);
 router.post('/:id/done', checkPermission('appointment_update'), done);
 router.post('/:id/bill', checkPermission('payment_add'), billVisit);
 router.post('/:id/video', checkPermission('appointment_update'), createVideoRoom);

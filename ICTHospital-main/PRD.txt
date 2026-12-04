@@ -1,0 +1,396 @@
+================================================================================
+PRODUCT REQUIREMENTS DOCUMENT (PRD)
+ICTHospital - MERN Stack Edition
+================================================================================
+
+NOTE:
+Grounded in the repository at e:\Amitix Labs\ICTHospital-main\ICTHospital-main
+(40 Mongoose models, 30 Express controllers, 30 REST route modules totaling 159
+route definitions, 113 RBAC permissions across 10 roles, and 32 React pages).
+
+
+--------------------------------------------------------------------------------
+1. EXECUTIVE SUMMARY & PRODUCT VISION
+--------------------------------------------------------------------------------
+
+ICTHospital (MERN Edition) is an end-to-end Hospital Management System (HMS)
+covering outpatient triage, structured clinical charting, diagnostics
+(pathology and radiology), inpatient bed management, pharmacy dispensing, revenue
+cycle billing, multi-tier pricing, front-desk shift cash reconciliation, doctor
+revenue-share accounting, multi-branch operations, and a self-service patient
+portal.
+
+Core Goals:
+1. Unified Clinical-to-Revenue Continuity
+   Connect patient registration (MRN), appointments, live OPD queues, structured
+   consultations, prescriptions, laboratory/radiology orders, and inpatient
+   admissions directly into itemized invoicing and automated doctor share
+   accruals.
+2. Real-Time Front Desk & Clinical Coordination
+   Deliver instant OPD token callouts, waiting-room lounge displays, and
+   role-scoped notifications via Socket.IO WebSockets.
+3. Granular Multi-Role Access & Auditability
+   Enforce JWT authentication, per-role customizable permissions (113
+   permissions across 10 roles), multi-branch data scoping (X-Branch-Id), and
+   persistent audit logging (AuditLog).
+4. Accessible, Standards-Based UI
+   Implement native modal focus/scroll containment (<dialog>), inline-size
+   responsive tables, keyboard focus rings, and SVG Code-128 barcodes directly in
+   React without heavyweight third-party UI kits.
+
+System Scale Inventory:
+- Backend:
+  Node.js + Express (server/server.js), MongoDB / Mongoose ODM (40 schemas in
+  server/models/), Socket.IO (server/config/socket.js), 30 controllers (159
+  mounted Express route entries across 30 routers + /api/health).
+- Frontend:
+  React 18 + Vite (client/src/App.jsx), React Router DOM 6 (27 staff/admin
+  pages + 5 Patient Portal pages), 5 shared UI components.
+- Deployment:
+  Multi-stage Dockerfile (Vite build + Node 22 production server with optional
+  static client serving via SERVE_CLIENT=true), docker-compose.yml (MongoDB
+  Atlas-first with --profile local-db option), and Windows batch launchers
+  (run-all.bat).
+
+
+--------------------------------------------------------------------------------
+2. USER PERSONAS & ACCESS CONTROL (RBAC)
+--------------------------------------------------------------------------------
+
+Authentication uses POST /api/auth/login (username or email + bcrypt-hashed
+password) and POST /api/auth/register-patient, issuing JWT bearer tokens signed
+via getJwtSecret() (server/config/jwt.js). Authorization is enforced by
+protect, adminOnly, and checkPermission('<perm>').
+
+Role Summary (server/config/permissions.js):
+
+1. admin (113 permissions / ['*'])
+   Full hospital administration, role-permission matrix, branches, payment
+   gateways, settings, messaging templates, audit logs, and override authority.
+
+2. receptionist (29 permissions)
+   Patient registration (CNIC/shared-phone checks), appointment scheduling, OPD
+   walk-in tokens & check-in, visit billing, invoice collection, shift cash
+   close, admission/bed release.
+
+3. doctor (28 permissions)
+   OPD queue call-in & completion, telemedicine rooms, structured clinical
+   consultations & templates, prescriptions, lab & radiology orders, own
+   schedule/blocks, own share reports.
+
+4. nurse (19 permissions)
+   Triage vitals & priority updates, inpatient admission/discharge, bed
+   allocation/release, shift handover, medical history & viewing
+   orders/prescriptions.
+
+5. accountant (18 permissions)
+   Invoicing, payment recording (including Write-off), front-desk cash closing
+   (cash_close_all_users), day book & settlement, doctor share
+   policies/approvals/payouts, income/expense accounting, financial reports.
+
+6. nursing_supervisor (16 permissions)
+   Ward supervision, nurse assignment (assign_nurse), shift handover,
+   admissions & bed management.
+
+7. pharmacist (9 permissions)
+   Medicine catalogue & categories, batch stock & expiry monitoring, POS
+   pharmacy sales & prescription dispensing.
+
+8. patient (8 permissions)
+   Patient Portal (/portal): doctor discovery & live wait-time estimates, online
+   appointment booking & cancellation, viewing prescriptions, and viewing/paying
+   lab reports.
+
+9. laboratorist (6 permissions)
+   Pathology test catalogue, specimen collection workflow
+   (ordered -> sample_collected -> processing -> completed), result entry, and
+   diagnostic reports.
+
+10. housekeeping (5 permissions)
+   Viewing bed/ward states and marking bed cleaning status
+   (housekeeping_view, housekeeping_clean_bed).
+
+WARNING - Observed Schema Mismatch (RolePermission):
+server/config/permissions.js defines 10 roles, while RolePermission.js currently
+restricts its Mongoose role enum to 7 values (admin, doctor, nurse, accountant,
+receptionist, pharmacist, laboratorist), omitting nursing_supervisor,
+housekeeping, and patient. authController.js falls back cleanly to
+DEFAULT_ROLE_PERMISSIONS, but RolePermission.create(...) for those 3 roles
+requires syncing the schema enum before saving overrides.
+
+
+--------------------------------------------------------------------------------
+3. CORE END-TO-END CLINICAL & FINANCIAL WORKFLOWS
+--------------------------------------------------------------------------------
+
+End-to-End Flow:
+  Patient Registration (MRN / CNIC / Type)
+    -> Appointment / Walk-in Token
+    -> Live OPD Queue & Vitals Triage
+    -> Structured Consultation / Video Room
+       +--> Rx, Lab & Radiology Orders --------+
+       +--> IPD Bed Admission & Discharge -----+--> Patient-Type Tariff Invoice
+    Appointment / Walk-in Visit Bill ----------+       -> Payment / Write-off
+                                                       -> Shift Cash Close & Day Book
+                                                       -> Doctor Share Accrual, Approval & Payout
+
+3.1 Patient Identity, Registration & EHR
+(Patients, PatientDetail, MedicalHistory, Barcode)
+- FR-PAT-01 (MRN & Demographics): Auto-generates collision-safe sequential
+  patient_id (P1001+ via utils/sequence.js), computes age from birthdate, and
+  tracks alt_phone, guardian_relation (S/o, D/o, W/o, etc.), father_name,
+  guardian_mrn, old_mrn, employee_no, mlc (Medico-Legal Case flag),
+  patient_type_id, and img_url (webcam capture or uploaded image data URL).
+- FR-PAT-02 (CNIC & Shared Phone Guards): patientController.js validates optional
+  13-digit CNICs into canonical 12345-1234567-1 format (409 on duplicate CNIC)
+  and prevents accidental duplicate primary phone numbers unless
+  allow_same_phone: true is confirmed (409 { duplicatePhone: true }).
+- FR-PAT-03 (Unified EHR & Printables): GET /api/patients/:id aggregates
+  appointments, invoices, billing summary (billed, paid, outstanding),
+  admissions, prescriptions, lab orders, radiology orders, consultations, and
+  medical history entries. Provides modal print views for Health Cards and
+  Inpatient Wristbands embedded with vector Code-128 barcodes
+  (Code128Barcode.jsx), plus batch printable barcode sheets (Barcode.jsx) and
+  cross-entity quick search (/search).
+
+3.2 Scheduling, Live OPD Queue & Telemedicine
+(Appointments, OpdQueue)
+- FR-OPD-01 (Schedule & Clash Prevention): Doctor records store weekly_slots
+  (day, start_time, end_time, slot_duration, active) and blocked_dates.
+  GET /api/opd/free-slots computes unbooked intervals excluding full-day or
+  time-window blocks; POST /api/appointments rejects overlapping active slots
+  with HTTP 409.
+- FR-OPD-02 (Telemedicine Video Rooms): Setting mode: 'video' (at booking or via
+  POST /api/opd/:id/video) provisions a deterministic/unique Jitsi room
+  (video_room) using configurable telemedicine_base_url and
+  telemedicine_room_prefix settings (utils/telemedicine.js).
+- FR-OPD-03 (Live Queue & Lounge Display): Supports scheduled check-in and
+  walk-in tokens (POST /api/opd/walk-in) with triage priority (normal, urgent,
+  emergency) and vitals (b_p, pulse, temprature, weight). State transitions
+  (confirmed -> arrived -> in consultation -> completed, plus skipped and
+  no-show) emit real-time Socket.IO events (queue:updated, queue:called), power
+  a fullscreen TV Lounge Display with Web Audio API announcement chimes, and
+  record timestamps (checked_in_at, consult_started_at, checked_out_at) used in
+  OPD History wait/treatment minute metrics.
+- FR-OPD-04 (Visit Fee Rules & One-Click Billing): VisitFee rules match
+  visit_type (first, follow_up, emergency, routine) and shift (all, morning,
+  evening, night) per doctor or hospital-wide, resolving either override fees or
+  patient-type tariffs (POST /api/opd/:id/bill).
+
+3.3 Clinical Consultations
+(Consultations)
+- FR-CON-01 (8-System Exam & History): Consultation links to an optional OPD
+  appointment, patient, and doctor, capturing chief complaint, history, vitals,
+  provisional/final diagnosis, treatment plan, follow-up date/notes, allergies,
+  past conditions, social history, specialty fields, immunizations, and an
+  8-system physical exam (gpe, heent, cvs, chest, abdomen, cns, msk, skin).
+- FR-CON-02 (Templates & Draft-to-Complete Lifecycle): Supports reusable clinical
+  templates (ConsultTemplate) and draft vs completed status tracking.
+
+3.4 Inpatient Wards, Pharmacy, Pathology & Radiology
+(Beds, Pharmacy, Prescriptions, Laboratory, Radiology)
+- FR-IPD-01 (Bed & Admission Lifecycle): Manages BedCategory (daily room rate),
+  Bed statuses (available, occupied, maintenance), admissions (a_time,
+  attending_doctor, admission_notes), and atomic admission/discharge updates
+  (withTransaction, discharge_summary, d_time).
+- FR-RX-01 (Prescriptions & Outcomes): Captures clinical symptoms, diagnosis,
+  medication items, outcome (continue_opd, recommend_admission, referral,
+  discharge), follow-up date, admission department/urgency flags, and
+  dispense_status (pending, partially_dispensed, dispensed, cancelled).
+- FR-PHM-01 (Pharmacy Inventory & Atomic Dispensing): Tracks MedicineCategory,
+  purchase cost (price), selling price (s_price), box/batch stock (quantity),
+  expiry date (e_date), and POS sales (PharmacySale). Dispensing wraps stock
+  deduction with atomic $gte quantity checks inside withTransaction
+  (pharmacyController.js).
+- FR-LAB-01 (Pathology Workflow & Emergency Override): Manages LabCategory
+  tests/reference ranges and LabOrder lifecycle (sample_status: ordered ->
+  sample_collected -> processing -> completed, priority: routine, urgent, stat),
+  payment gating (payment_status), result entry, and documented emergency access
+  overrides (emergency_override).
+- FR-RAD-01 (Radiology Orders & Billing): Manages RadiologyExam catalogue
+  (modalities: xray, ultrasound, ct, mri, mammography, fluoroscopy, other, with
+  default report templates), urgent flags, order workflow (ordered, scheduled,
+  done, reported, cancelled), findings/impressions, and one-click invoice
+  creation (POST /api/radiology/:id/bill).
+
+3.5 Multi-Tier Pricing, Billing, Cash Close & Doctor Share
+(Pricing, Invoices, FrontDeskCash, DoctorShare, Accounting, Reports)
+- FR-PRC-01 (Patient-Type Tariffs & Packages): PatientType (general, panel,
+  charity, online, staff) maps per-service opd_price and ipd_price overrides via
+  ServicePrice and priceListService.js. Supports bulk copy across tiers,
+  percentage adjustments, resets, and multi-component ServicePackageItem
+  bundles.
+- FR-BIL-01 (Invoices & Payment Modes): Generates sequential INV- invoices
+  tagged with care_setting (opd, ipd), patient_type_id, performing doctor, and
+  optional referring_doctor. Accepts deposits/settlements across Cash, Card,
+  Bank transfer, Cheque, Online, Insurance, and Write-off (which settles balance
+  without counting toward collected cash and enforces a mandatory authorization
+  reference note).
+- FR-CSH-01 (Front Desk Shift Cash Close & Day Book): cashController.js
+  aggregates payment totals per mode (paymentModes.js), tracks CashClose shift
+  handovers (Morning, Evening, Night) with system_cash, counted_cash, and
+  difference variance, and provides filterable Day Book and Patient Settlement
+  reconciliation.
+- FR-SHR-01 (Doctor Share Calculation Engine): SharePolicy + ShareRule score
+  rules by specificity (service = +4, department = +2, patient_type = +1;
+  highest score wins). shareCalculator.js allocates invoice discounts
+  proportionally across items, excludes VAT from shareable bases, creates
+  performing and referring DoctorShare rows (pending -> approved -> paid with
+  payout_ref), and preserves already approved/paid lines from recalculation.
+- FR-ACC-01 (Accounting & Reports): Manages Sector, Income, and Expense ledgers
+  (accountingController.js), plus analytical reports for ward occupancy, aged
+  patient debtors, pharmacy drug usage, and laboratory turnaround/volume
+  (reportController.js).
+
+3.6 Communications, Multi-Branch, Gateways & Patient Portal
+- FR-MSG-01 (Messaging Templates & Logs): CRUD for channel-scoped
+  MessageTemplate (sms, voice, notification, all), bulk/targeted dispatch
+  logging into SmsLog, and Socket.IO in-app Notification bell alerts
+  (NotificationBell.jsx). (External SMS telecom carrier execution and automated
+  OS cron scheduling are decoupled from core database logging; integration hooks
+  rest in Setting flags and SmsLog persistence.)
+- FR-GW-01 (Payment Gateways): Manages gateway credentials (PaymentGateway) with
+  write-only secret handling (toSafeJSON() returns boolean presence flags
+  has_merchant_key, has_salt, etc., never exposing plaintext secrets to the
+  frontend).
+- FR-BRN-01 (Multi-Branch Context): Allows branch creation, user assignment, and
+  runtime switching (POST /api/branches/switch) propagated via Axios X-Branch-Id
+  headers.
+- FR-PTL-01 (Patient Self-Service Portal): Dedicated portal (/portal/*) where
+  authenticated patient users browse doctors, check real-time queue wait-time
+  estimates (GET /api/portal/wait-estimate/:doctorId), book/cancel
+  appointments, view prescriptions, and view/pay laboratory reports
+  (POST /api/portal/my-lab-reports/:id/pay).
+
+
+--------------------------------------------------------------------------------
+4. DATA MODEL ARCHITECTURE (40 MONGOOSE MODELS)
+--------------------------------------------------------------------------------
+
+Key Relationships:
+- Branch -> scopes -> Patient, User, Staff, Appointment, Invoice
+- PatientType -> rates -> Patient, ServicePrice, Invoice, ShareRule
+- Patient -> has -> Appointment, Consultation, Prescription, LabOrder,
+                    Radiology, Admission, MedicalHistory, Invoice, Payment
+- Doctor -> assigned to -> Appointment, Consultation, SharePolicy, DoctorShare
+- Invoice -> accrues -> DoctorShare (performing & referring lines)
+- BedCategory -> groups -> Bed -> hosts -> Admission
+
+Model Inventory (server/models/*.js):
+- Core Identity & RBAC:
+  User, RolePermission, Branch, Staff, Department, Doctor, AuditLog
+- Patients & Clinical:
+  Patient, PatientType, MedicalHistory, Appointment, Consultation, ConsultTemplate
+- Diagnostics & Meds:
+  LabCategory, LabOrder, RadiologyExam, Radiology, MedicineCategory, Medicine,
+  Prescription, PharmacySale
+- Inpatient Care:
+  BedCategory, Bed, Admission
+- Billing & Finance:
+  ServiceCategory, ServicePrice, ServicePackageItem, VisitFee, Invoice, Payment,
+  PaymentGateway, CashClose, SharePolicy, ShareRule, DoctorShare,
+  Accounting (Sector, Income, Expense)
+- Comms & Settings:
+  MessageTemplate, SmsLog, Notification, Setting
+
+
+--------------------------------------------------------------------------------
+5. REST API & FRONTEND NAVIGATION SUMMARY
+--------------------------------------------------------------------------------
+
+5.1 Backend API Mounts (30 Routers, 159 Endpoints in server/server.js)
+- System & Auth:
+  /api/health
+  /api/auth (login, register-patient, me, profile)
+  /api/users (CRUD + /permissions/matrix, /permissions/update)
+  /api/audit-logs
+  /api/settings (incl. /branches)
+  /api/branches (CRUD + /switch, /:id/users)
+  /api/search
+- Clinical:
+  /api/patients (CRUD + /:id/card, /:id/history)
+  /api/history
+  /api/doctors (CRUD + /departments/*, /:id/schedule, /:id/blocks)
+  /api/departments (CRUD + /adopt)
+  /api/staff (/meta, /:type, /:type/:id)
+  /api/appointments
+  /api/opd (/queue, /history, /free-slots, /visit-fees, /walk-in, /call-next,
+            /:id/{check-in,call-in,skip,no-show,priority,done,bill,video})
+  /api/consultations (CRUD + /meta, /templates, /visit/:appointmentId)
+- Ancillary:
+  /api/beds (CRUD + /categories, /admissions, /admissions/:id/discharge)
+  /api/medicines
+  /api/prescriptions
+  /api/pharmacy
+  /api/lab (CRUD + /catalogue, /:id/{results,sample-status,emergency-override,access})
+  /api/radiology (CRUD + /catalogue, /:id/bill)
+- Finance & Comms:
+  /api/invoices (CRUD + /services, /:id/pay)
+  /api/pricing (/types, matrix save/copy/adjust/reset, /packages/:serviceId)
+  /api/doctor-share (/policies, /rules, /report, /approve, /pay)
+  /api/cash (/close, /day-book, /settlement)
+  /api/accounting (/summary, /sectors, /income, /expenses)
+  /api/reports (/occupancy, /debtors, /drug-usage, /lab)
+  /api/gateways
+  /api/messages (/templates, /send, /logs)
+  /api/notifications
+- Patient Portal:
+  /api/portal (/doctors, /wait-estimate/:doctorId, /profile, /book,
+               /my-bookings, /my-prescriptions, /my-lab-reports, /:id/pay)
+
+5.2 Client Route Map (client/src/App.jsx)
+- Public:
+  /login
+- Staff & Clinical:
+  /, /patients, /patients/:id, /medical-history, /doctors, /departments, /staff,
+  /appointments, /opd-queue, /consultations, /consultations/visit/:appointmentId,
+  /beds, /prescriptions, /pharmacy, /laboratory, /radiology
+- Finance & Ops:
+  /invoices, /pricing, /cash-close, /doctor-share, /accounting, /reports, /search,
+  /barcode, /communications, /audit-logs, /settings
+- Patient Portal:
+  /portal, /portal/book, /portal/bookings, /portal/prescriptions,
+  /portal/lab-reports
+
+
+--------------------------------------------------------------------------------
+6. NON-FUNCTIONAL REQUIREMENTS & CURRENT VERIFICATION STATUS
+--------------------------------------------------------------------------------
+
+6.1 Security, Concurrency & UI Standards
+- Secrets Management: JWT_SECRET has zero checked-in fallbacks
+  (server/config/jwt.js throws if missing outside NODE_ENV=test). Gateway
+  secrets use write-only persistence (toSafeJSON()). Root .gitignore excludes
+  all .env, keys, node_modules/, and dist/.
+- Database Integrity: Pharmacy dispensing (pharmacyController.js) and bed
+  discharge (bedController.js) wrap multi-step writes with withTransaction
+  (utils/transaction.js) supporting both MongoDB Atlas replica sets and
+  standalone fallbacks. Sequential counters (P1001+, INV-) use
+  retry/collision-safe sequence logic.
+- UI Accessibility: Native <dialog> (showModal()) with backdrop overscroll
+  containment, :focus-visible outlines, skip-to-content navigation, semantic
+  role="tablist" tabs, type="button" on non-submit controls, and
+  container-scoped scrollable tables.
+
+6.2 Observed Verification Results vs. Pending Checks
+- Verified:
+  All 117 server .js files pass node --check; Express loads cleanly in
+  NODE_ENV=test with Socket.IO initialized; Vite production bundle
+  (client/dist) builds cleanly (1618 modules transformed); .gitignore excludes
+  server/.env, node_modules/, and dist/ with 0 hardcoded secret hits.
+- Not Yet Executed:
+  Live npm run seed, MongoDB Atlas round-trip integration tests, and automated
+  browser E2E tests against live API endpoints.
+
+6.3 Open Decisions / Recommended Follow-Ups
+1. Sync RolePermission Enum:
+   Add 'nursing_supervisor', 'housekeeping', and 'patient' to the role enum in
+   server/models/RolePermission.js so admin permission overrides can persist for
+   all 10 roles instead of 7.
+2. External Carrier & Gateway Activation:
+   Configure a live SMS/SMTP transport adapter in messageController.js /
+   scheduled worker for payment reminders, and wire provider SDK checkout flows
+   if online card payments beyond recorded settlements are needed.
+3. Repository Documentation:
+   Decide whether to keep PRD.txt tracked in Git or ignore it before git push.
+================================================================================

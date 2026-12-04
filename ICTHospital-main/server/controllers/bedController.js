@@ -2,6 +2,8 @@ const Bed = require('../models/Bed');
 const BedCategory = require('../models/BedCategory');
 const Admission = require('../models/Admission');
 const Patient = require('../models/Patient');
+const User = require('../models/User');
+const { notifyUser } = require('../config/socket');
 const { withTransaction } = require('../utils/transaction');
 
 exports.getBeds = async (req, res) => {
@@ -152,6 +154,17 @@ exports.admitPatient = async (req, res) => {
       return created;
     });
 
+    const patientUser = await User.findOne({ patient_id: admission.patient });
+    if (patientUser) {
+      await notifyUser({
+        userId: patientUser._id,
+        title: `Bed Assigned: #${admission.bed_number}`,
+        message: `You have been assigned to ${admission.category}, Bed #${admission.bed_number}.`,
+        type: 'admission',
+        link: '/portal/bookings',
+      });
+    }
+
     res.status(201).json({ success: true, message: 'Patient admitted successfully', data: admission });
   } catch (error) {
     res.status(error.statusCode || 500).json({ success: false, message: error.message });
@@ -182,6 +195,17 @@ exports.dischargePatient = async (req, res) => {
 
       return adm;
     });
+
+    const patientUser = await User.findOne({ patient_id: admission.patient });
+    if (patientUser) {
+      await notifyUser({
+        userId: patientUser._id,
+        title: 'Discharge Ready',
+        message: `Your inpatient discharge for Bed #${admission.bed_number} is complete and your summary is ready.`,
+        type: 'admission',
+        link: '/portal',
+      });
+    }
 
     res.json({ success: true, message: 'Patient discharged successfully', data: admission });
   } catch (error) {

@@ -14,7 +14,17 @@ const appointmentSchema = new mongoose.Schema(
     remarks: { type: String, default: '' },
     status: {
       type: String,
-      enum: ['pending', 'confirmed', 'arrived', 'in consultation', 'completed', 'cancelled', 'no-show', 'skipped'],
+      enum: [
+        'pending',
+        'confirmed',
+        'arrived',
+        'in consultation',
+        'awaiting_reports',
+        'completed',
+        'cancelled',
+        'no-show',
+        'skipped',
+      ],
       default: 'confirmed',
     },
     priority: {
@@ -23,6 +33,11 @@ const appointmentSchema = new mongoose.Schema(
       default: 'normal',
     },
     booked_online: { type: Boolean, default: false },
+    payment_mode: {
+      type: String,
+      enum: ['online', 'counter', 'exempt'],
+      default: 'counter',
+    },
     payment_status: {
       type: String,
       enum: ['unpaid', 'paid', 'exempt', 'refunded'],

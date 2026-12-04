@@ -224,9 +224,9 @@ exports.saveResults = async (req, res) => {
       if (patientUser) {
         await notifyUser({
           userId: patientUser._id,
-          title: `Diagnostic Report Ready: ${order.order_number}`,
+          title: `Report Ready: ${order.order_number}`,
           message: `Your laboratory test results are now compiled and available in your portal.`,
-          type: 'success',
+          type: 'clinical',
           link: '/portal/lab-reports',
         });
       }

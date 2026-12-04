@@ -41,6 +41,7 @@ const PERMISSIONS = [
   'appointment_cancel',
   'appointment_calendar',
   'view_appointment_reports',
+  'opd_awaiting_reports',
   'doctor_schedule',
   'consultation_view',
   'consultation_add',
@@ -138,6 +139,7 @@ const PERMISSIONS = [
   'audit_log_view',
   'notification_view',
   'notification_manage',
+  'push_subscribe',
   'send_sms_voice',
   'send_notification',
   'view_sms_voice_log_reports',
@@ -162,7 +164,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'diagnostic_report_view', 'diagnostic_report_add',
     'medicine_view', 'doctor_view', 'department_view',
     'consultation_view', 'consultation_add', 'doctor_schedule',
-    'doctor_share_view', 'notification_view',
+    'opd_awaiting_reports', 'doctor_share_view', 'notification_view', 'push_subscribe',
   ],
   [ROLES.NURSE]: [
     'patient_view', 'patient_medical_history',
@@ -171,14 +173,14 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'bed_view', 'bed_allot', 'bed_release', 'ward_view',
     'prescription_view', 'lab_test_view', 'lab_test_update',
     'medicine_view', 'nurse_view', 'shift_handover_manage',
-    'notification_view',
+    'opd_awaiting_reports', 'notification_view', 'push_subscribe',
   ],
   [ROLES.NURSING_SUPERVISOR]: [
     'patient_view', 'patient_medical_history',
     'admission_view', 'admission_add', 'admission_discharge', 'admission_request_view',
     'bed_view', 'bed_allot', 'bed_release', 'ward_view',
     'nurse_view', 'nurse_supervisor_view', 'assign_nurse', 'shift_handover_manage',
-    'prescription_view', 'notification_view',
+    'prescription_view', 'notification_view', 'push_subscribe',
   ],
   [ROLES.RECEPTIONIST]: [
     'patient_view', 'patient_add', 'patient_update', 'patient_medical_history',
@@ -188,26 +190,26 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'doctor_view', 'department_view',
     'payment_view', 'payment_add', 'invoice_view', 'invoice_print',
     'service_view', 'cash_close', 'view_payment_reports', 'doctor_schedule', 'diagnostic_report_view',
-    'notification_view',
+    'opd_awaiting_reports', 'notification_view', 'push_subscribe',
   ],
   [ROLES.ACCOUNTANT]: [
     'patient_view', 'payment_view', 'payment_add', 'payment_update', 'patient_deposit',
     'invoice_view', 'invoice_print',
     'expense_view', 'expense_add', 'expense_update',
     'view_payment_reports', 'accounting', 'service_view', 'cash_close', 'cash_close_all_users',
-    'doctor_share_view', 'doctor_share_approve', 'notification_view',
+    'doctor_share_view', 'doctor_share_approve', 'notification_view', 'push_subscribe',
   ],
   [ROLES.PHARMACIST]: [
     'medicine_view', 'medicine_add', 'medicine_update',
     'pharmacy_sale', 'pharmacy_stock_view', 'pharmacy_dispense_rx', 'view_pharmacy_reports',
-    'prescription_view', 'notification_view',
+    'prescription_view', 'notification_view', 'push_subscribe',
   ],
   [ROLES.LABORATORIST]: [
     'lab_test_view', 'lab_test_add', 'lab_test_update',
-    'diagnostic_report_view', 'diagnostic_report_add', 'notification_view',
+    'diagnostic_report_view', 'diagnostic_report_add', 'notification_view', 'push_subscribe',
   ],
   [ROLES.HOUSEKEEPING]: [
-    'bed_view', 'ward_view', 'housekeeping_view', 'housekeeping_clean_bed', 'notification_view',
+    'bed_view', 'ward_view', 'housekeeping_view', 'housekeeping_clean_bed', 'notification_view', 'push_subscribe',
   ],
   [ROLES.PATIENT]: [
     'patient_portal_access',
@@ -218,6 +220,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'my_bills_view',
     'my_discharge_summary_view',
     'notification_view',
+    'push_subscribe',
   ],
 };
 

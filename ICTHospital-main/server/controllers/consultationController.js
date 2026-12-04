@@ -258,6 +258,9 @@ exports.saveVisitConsultation = async (req, res) => {
       visit.status = 'completed';
       if (!visit.consult_started_at) visit.consult_started_at = new Date();
       if (!visit.checked_out_at) visit.checked_out_at = new Date();
+    } else if (action === 'awaiting_reports') {
+      visit.status = 'awaiting_reports';
+      if (!visit.consult_started_at) visit.consult_started_at = new Date();
     } else if (['scheduled', 'confirmed', 'arrived'].includes(visit.status)) {
       visit.status = 'in consultation';
       if (!visit.checked_in_at) visit.checked_in_at = new Date();

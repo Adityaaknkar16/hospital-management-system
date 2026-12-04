@@ -11,6 +11,85 @@ export const SocketProvider = ({ children }) => {
   const [connected, setConnected] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushStatusMsg, setPushStatusMsg] = useState('');
+
+  const urlBase64ToUint8Array = (base64String) => {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
+  };
+
+  useEffect(() => {
+    const supported =
+      typeof window !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      'PushManager' in window &&
+      'Notification' in window;
+    setPushSupported(supported);
+
+    if (supported && user) {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((reg) => reg.pushManager.getSubscription())
+        .then((sub) => setPushSubscribed(Boolean(sub)))
+        .catch(() => {});
+    }
+  }, [user]);
+
+  const enableWebPush = async () => {
+    if (!pushSupported) {
+      setPushStatusMsg('Web Push is not supported in this browser.');
+      return { ok: false, message: 'Unsupported browser' };
+    }
+    try {
+      const perm = await window.Notification.requestPermission();
+      if (perm !== 'granted') {
+        setPushStatusMsg('Browser notification permission denied.');
+        return { ok: false, message: 'Permission denied' };
+      }
+
+      const keyRes = await api.get('/notifications/push/vapid-public-key');
+      if (!keyRes.data?.enabled || !keyRes.data?.publicKey) {
+        setPushStatusMsg('In-app real-time alerts active (VAPID keys not set on server).');
+        return { ok: false, message: 'VAPID not configured' };
+      }
+
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyRes.data.publicKey),
+        });
+      }
+
+      await api.post('/notifications/push/subscribe', sub.toJSON());
+      setPushSubscribed(true);
+      setPushStatusMsg('Web Push alerts enabled.');
+      return { ok: true };
+    } catch (err) {
+      setPushStatusMsg(err.response?.data?.message || err.message || 'Unable to enable Web Push');
+      return { ok: false, message: err.message };
+    }
+  };
+
+  const disableWebPush = async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await api.post('/notifications/push/unsubscribe', { endpoint: sub.endpoint });
+        await sub.unsubscribe();
+      }
+      setPushSubscribed(false);
+      setPushStatusMsg('Web Push disabled.');
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const fetchNotifications = useCallback(async () => {
     if (!user) return;
@@ -112,6 +191,11 @@ export const SocketProvider = ({ children }) => {
         markAsRead,
         markAllAsRead,
         fetchNotifications,
+        pushSupported,
+        pushSubscribed,
+        pushStatusMsg,
+        enableWebPush,
+        disableWebPush,
       }}
     >
       {children}

@@ -38,6 +38,7 @@ const PaymentGateway = require('../models/PaymentGateway');
 const MessageTemplate = require('../models/MessageTemplate');
 const SmsLog = require('../models/SmsLog');
 const AuditLog = require('../models/AuditLog');
+const PushSubscription = require('../models/PushSubscription');
 const { calculateSharesForInvoice } = require('../services/shareCalculator');
 const { DEFAULT_ROLE_PERMISSIONS } = require('../config/permissions');
 
@@ -87,6 +88,7 @@ const seedDemoData = async () => {
       MessageTemplate.deleteMany({}),
       SmsLog.deleteMany({}),
       AuditLog.deleteMany({}),
+      PushSubscription.deleteMany({}),
     ]);
 
     console.log('Seeding Role Permissions...');

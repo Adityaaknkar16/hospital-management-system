@@ -140,14 +140,25 @@ const MyBookings = () => {
                       {b.payment_status === 'paid' ? (
                         <div>
                           <span className="badge badge-success">Paid Online</span>
-                          {b.payment_ref && (
+                          {(b.payment_ref?.receipt_number || b.payment_id?.invoice_number) && (
                             <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '0.15rem' }}>
-                              {b.payment_ref.receipt_number}
+                              {b.payment_ref?.receipt_number || b.payment_id?.invoice_number}
                             </div>
                           )}
                         </div>
+                      ) : b.payment_status === 'exempt' ? (
+                        <span className="badge badge-info">Exempt</span>
                       ) : (
-                        <span className="badge badge-warning">{b.payment_status || 'Unpaid'}</span>
+                        <div>
+                          <span className="badge badge-warning">
+                            {b.payment_mode === 'counter' ? 'Pay at Counter' : b.payment_status || 'Unpaid'}
+                          </span>
+                          {b.payment_id?.invoice_number && (
+                            <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '0.15rem' }}>
+                              {b.payment_id.invoice_number}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td>
@@ -155,7 +166,9 @@ const MyBookings = () => {
                         className={`badge ${
                           b.status === 'in consultation'
                             ? 'badge-info'
-                            : b.status === 'arrived'
+                            : b.status === 'awaiting_reports'
+                            ? 'badge-primary'
+                            : b.status === 'arrived' || b.status === 'pending'
                             ? 'badge-warning'
                             : b.status === 'completed'
                             ? 'badge-success'
@@ -164,7 +177,7 @@ const MyBookings = () => {
                             : 'badge-secondary'
                         }`}
                       >
-                        {b.status}
+                        {b.status === 'awaiting_reports' ? 'Awaiting Reports' : b.status}
                       </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
