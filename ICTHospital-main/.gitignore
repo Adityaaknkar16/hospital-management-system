@@ -1,7 +1,10 @@
-# Dependencies & Vendor Packages
-**/node_modules/
+# Dependencies & Build Outputs
 node_modules/
-/vendor
+**/node_modules/
+dist/
+**/dist/
+build/
+coverage/
 
 # Environment & Secrets (keep .env.example templates tracked)
 .env
@@ -18,28 +21,9 @@ node_modules/
 *.cer
 *service-account*.json
 *credentials*.json
-auth.json
 .secrets
 
-# Build & Runtime Caches
-**/dist/
-**/build/
-/public/build
-/public/hot
-/public/storage
-/.phpunit.cache
-.phpunit.result.cache
-.phpactor.json
-Homestead.json
-Homestead.yaml
-*.sqlite
-*.db
-
-# Logs & OS Artifacts
-/storage/logs/*.log
-/storage/*.key
-/storage/oauth-private.key
-/storage/oauth-public.key
+# Logs, Caches & OS Files
 *.log
 npm-debug.log*
 yarn-error.log*

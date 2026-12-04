@@ -1,19 +1,22 @@
-# Laravel 11 dev image for ICTSchool (and the ICTHospital rebuild).
-# Base image php:8.3-cli is already pulled locally, so this builds fast.
-FROM php:8.3-cli
+# Multi-stage Dockerfile for ICTHospital MERN Stack (Builds React + Serves Express/Socket.IO)
+FROM node:22-alpine AS client-build
+WORKDIR /app/client
+COPY client/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npm run build
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        git unzip libzip-dev libpng-dev libjpeg-dev libfreetype6-dev \
-        libonig-dev libxml2-dev libicu-dev default-mysql-client \
-    && docker-php-ext-configure gd --with-jpeg --with-freetype \
-    && docker-php-ext-install -j"$(nproc)" \
-        pdo_mysql mbstring zip gd bcmath intl exif \
-    && rm -rf /var/lib/apt/lists/*
+FROM node:22-alpine AS runtime
+WORKDIR /app/server
+ENV NODE_ENV=production
+ENV SERVE_CLIENT=true
 
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY server/package*.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 
-WORKDIR /app
-EXPOSE 8000
+COPY server/ ./
+COPY --from=client-build /app/client/dist /app/client/dist
 
-# Keep the container alive; we drive artisan/composer with `docker compose exec`.
-CMD ["sleep", "infinity"]
+EXPOSE 5000
+CMD ["node", "server.js"]
+
