@@ -14,6 +14,8 @@ const paymentService = require('../services/paymentService');
 const { withTransaction } = require('../utils/transaction');
 const { newRoomName, roomUrl } = require('../utils/telemedicine');
 const { computeFreeSlots } = require('../utils/slots');
+const { buildPatientEmailFilter } = require('../utils/patientSearch');
+const { readLabReportFile } = require('../utils/fileStorage');
 const { emitToRoles, emitToRole, emitToPatient, notifyUser } = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
 
@@ -27,7 +29,8 @@ const resolvePatientForUser = async (user, session = null) => {
     const p = await Patient.findOne({ patient_id: user.patient_code }).session(session || null);
     if (p) return p;
   }
-  const p = await Patient.findOne({ email: user.email }).session(session || null);
+  const emailFilter = buildPatientEmailFilter(user.email);
+  const p = emailFilter ? await Patient.findOne(emailFilter).session(session || null) : null;
   if (p) {
     user.patient_id = p._id;
     user.patient_code = p.patient_id;
@@ -650,7 +653,15 @@ exports.getMyLabReports = async (req, res) => {
         status: order.status,
         report_date: order.report_date,
         report_summary: isUnlocked ? order.report_summary : 'Results locked pending payment or clinical override.',
-        report_file_url: isUnlocked ? order.report_file_url : null,
+        has_report_file: Boolean(order.report_file?.storage_key || order.report_file_url),
+        report_file_name: isUnlocked ? (order.report_file?.original_name || '') : null,
+        report_file_mime: isUnlocked ? (order.report_file?.mime_type || '') : null,
+        report_file_url:
+          isUnlocked && (order.report_file?.storage_key || order.report_file_url)
+            ? order.report_file?.storage_key
+              ? `/api/portal/my-lab-reports/${order._id}/file`
+              : order.report_file_url
+            : null,
         isUnlocked,
         isOverridden,
         override_reason: isOverridden ? order.emergency_override.override_reason : null,
@@ -669,6 +680,43 @@ exports.getMyLabReports = async (req, res) => {
     res.json({ success: true, count: safeOrders.length, data: safeOrders });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.downloadMyLabReportFile = async (req, res) => {
+  try {
+    const patient = await resolvePatientForUser(req.user);
+    const order = await LabOrder.findOne({ _id: req.params.id, patient: patient._id });
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Lab order not found' });
+    }
+
+    const isPaid = order.payment_status === 'paid' || order.payment_status === 'exempt';
+    const isOverridden = order.emergency_override?.is_overridden === true;
+    if (!isPaid && !isOverridden) {
+      return res.status(403).json({
+        success: false,
+        paymentRequired: true,
+        message: 'Laboratory investigation fee is unpaid. Complete payment or clinical emergency override to download report.',
+        total_amount: order.total_amount,
+        order_number: order.order_number,
+      });
+    }
+
+    if (!order.report_file?.storage_key) {
+      return res.status(404).json({ success: false, message: 'No uploaded report file exists for this order.' });
+    }
+
+    const buf = await readLabReportFile(order.report_file);
+    const safeName = (order.report_file.original_name || order.report_file.filename || 'lab-report').replace(/["\r\n]/g, '');
+
+    res.setHeader('Content-Type', order.report_file.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(buf);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 };
 

@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import api from '../api/axios';
 import ModalDialog from '../components/ModalDialog';
 import Code128Barcode from '../components/Code128Barcode';
+import { openAuthenticatedReportFile } from '../utils/blobFile';
 import {
   ArrowLeft,
   Printer,
@@ -238,13 +239,18 @@ const PatientDetail = () => {
                 {records.prescriptions.length > 0 ? (
                   records.prescriptions.map((pr) => (
                     <tr key={pr._id}>
-                      <td>{pr.date}</td>
+                      <td>
+                        {pr.rx_number && (
+                          <div style={{ fontWeight: 700, color: '#0284c7', fontSize: '0.78rem' }}>{pr.rx_number}</div>
+                        )}
+                        <div>{pr.date}</div>
+                      </td>
                       <td style={{ fontWeight: 600 }}>{pr.doctor_name}</td>
                       <td>{pr.symptom || '-'}</td>
                       <td>
                         {pr.items.map((med, i) => (
                           <div key={i} style={{ fontSize: '0.8rem' }}>
-                            • <strong>{med.medicine_name}</strong> - {med.dosage} ({med.frequency}, {med.days} days)
+                            • <strong>{med.name || med.medicine_name}</strong> - {[med.strength, med.dose].filter(Boolean).join(' ') || med.dosage} ({med.frequency}, {med.food_relation || '-'}, {med.duration_days || med.days} days)
                           </div>
                         ))}
                       </td>
@@ -273,35 +279,66 @@ const PatientDetail = () => {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Requesting Doctor</th>
-                  <th>Tests</th>
+                  <th>Order / Date</th>
+                  <th>Doctor &amp; Room</th>
+                  <th>Tests &amp; Findings</th>
                   <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Report File</th>
                 </tr>
               </thead>
               <tbody>
                 {records.labOrders.length > 0 ? (
                   records.labOrders.map((lo) => (
                     <tr key={lo._id}>
-                      <td>{lo.date}</td>
-                      <td>{lo.doctor_name}</td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: '#0284c7' }}>{lo.order_number || '-'}</div>
+                        <div style={{ fontSize: '0.78rem', color: '#64748b' }}>{lo.date}</div>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{lo.doctor_name}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{lo.room_number || 'Lab Room 108'}</div>
+                      </td>
                       <td>
                         {lo.tests.map((t, idx) => (
                           <div key={idx} style={{ fontSize: '0.85rem' }}>
                             • <strong>{t.test_name}</strong>: {t.result || 'Pending'} ({t.reference_range || ''})
                           </div>
                         ))}
+                        {lo.report_summary && (
+                          <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: '0.25rem' }}>
+                            Summary: {lo.report_summary}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <span className={`badge ${lo.status === 'completed' ? 'badge-success' : 'badge-warning'}`}>
                           {lo.status}
                         </span>
                       </td>
+                      <td style={{ textAlign: 'right' }}>
+                        {lo.report_file?.storage_key || lo.report_file_url ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() =>
+                              openAuthenticatedReportFile(
+                                lo.report_file_url || `/api/lab/${lo._id}/report-file`,
+                                lo.report_file?.original_name || `${lo.order_number}-report`
+                              ).catch((err) => alert(err.response?.data?.message || 'Unable to open report file'))
+                            }
+                          >
+                            <FileText size={14} />
+                            <span>Open Report</span>
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: '0.76rem', color: '#94a3b8' }}>No upload</span>
+                        )}
+                      </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: '2rem' }}>
+                    <td colSpan={5} style={{ textAlign: 'center', color: '#64748b', padding: '2rem' }}>
                       No laboratory requests on record.
                     </td>
                   </tr>

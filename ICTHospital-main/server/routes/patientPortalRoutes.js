@@ -14,6 +14,7 @@ const {
   cancelMyBooking,
   getMyPrescriptions,
   getMyLabReports,
+  downloadMyLabReportFile,
   payLabOrder,
 } = require('../controllers/patientPortalController');
 
@@ -35,6 +36,7 @@ router.put('/my-bookings/:id/cancel', checkPermission('my_appointments_book'), c
 // Prescriptions & Lab Reports
 router.get('/my-prescriptions', checkPermission('my_prescriptions_view'), getMyPrescriptions);
 router.get('/my-lab-reports', checkPermission('my_lab_reports_view'), getMyLabReports);
+router.get('/my-lab-reports/:id/file', checkPermission('my_lab_reports_view'), downloadMyLabReportFile);
 router.post('/my-lab-reports/:id/pay', checkPermission('my_bills_view'), payLabOrder);
 
 module.exports = router;

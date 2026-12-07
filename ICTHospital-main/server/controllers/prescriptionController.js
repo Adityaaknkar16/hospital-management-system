@@ -4,21 +4,53 @@ const Doctor = require('../models/Doctor');
 const User = require('../models/User');
 const { emitToRole, emitToPatient, notifyUser } = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
+const { lookupPrescriptions } = require('../utils/prescriptionLookup');
+
+const normalizePrescriptionItems = (items = []) =>
+  (Array.isArray(items) ? items : []).map((raw) => {
+    const item = { ...(raw || {}) };
+    const medName = String(item.medicine_name || item.name || '').trim();
+    item.medicine_name = medName;
+    item.name = medName;
+
+    const dur = Number(item.duration_days ?? item.days) || 5;
+    item.duration_days = dur;
+    item.days = dur;
+    item.duration = `${dur} days`;
+
+    if (item.strength || item.dose) {
+      if (!item.dosage) {
+        item.dosage = [item.strength, item.dose].filter(Boolean).join(' ').trim();
+      }
+    } else if (item.dosage) {
+      item.strength = item.dosage;
+    }
+
+    return item;
+  });
 
 exports.getPrescriptions = async (req, res) => {
   try {
-    const { patient, doctor, date, dispense_status } = req.query;
-    const filter = {};
-    if (patient) filter.patient = patient;
-    if (doctor) filter.doctor = doctor;
-    if (date) filter.date = date;
-    if (dispense_status) filter.dispense_status = dispense_status;
+    const { q, patient, doctor, date, dispense_status, admission_id } = req.query;
+    const prescriptions = await lookupPrescriptions({
+      q,
+      patient,
+      doctor,
+      date,
+      dispense_status,
+      admission_id,
+    });
 
-    const prescriptions = await Prescription.find(filter)
-      .populate('patient', 'name patient_id phone age sex bloodgroup')
-      .populate('doctor', 'name department room_number')
-      .sort({ createdAt: -1 });
+    res.json({ success: true, count: prescriptions.length, data: prescriptions });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
 
+exports.lookupPrescriptionsEndpoint = async (req, res) => {
+  try {
+    const { q = '', dispense_status = '' } = req.query;
+    const prescriptions = await lookupPrescriptions({ q, dispense_status, limit: 50 });
     res.json({ success: true, count: prescriptions.length, data: prescriptions });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -43,6 +75,7 @@ exports.createPrescription = async (req, res) => {
       patient,
       doctor,
       appointment_id,
+      admission_id = null,
       date,
       symptom,
       diagnosis,
@@ -72,6 +105,7 @@ exports.createPrescription = async (req, res) => {
       doctor,
       doctor_name: doctorDoc.name,
       appointment_id: appointment_id || null,
+      admission_id: admission_id || null,
       date: date || new Date().toISOString().split('T')[0],
       symptom,
       diagnosis,
@@ -84,7 +118,7 @@ exports.createPrescription = async (req, res) => {
       admission_department: admission_department || doctorDoc.department,
       admission_urgency,
       dispense_status: 'pending',
-      items,
+      items: normalizePrescriptionItems(items),
     });
 
     // Real-time broadcasts

@@ -77,7 +77,8 @@ exports.updateUser = async (req, res) => {
     if (req.body.password) user.password = req.body.password;
 
     await user.save();
-    res.json({ success: true, message: 'User updated successfully', data: user });
+    const safeUser = user.toJSON();
+    res.json({ success: true, message: 'User updated successfully', data: safeUser });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

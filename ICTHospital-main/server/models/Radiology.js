@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { applyFieldEncryption } = require('../utils/mongooseEncryption');
 
 const radiologySchema = new mongoose.Schema(
   {
@@ -44,6 +45,10 @@ radiologySchema.pre('save', function (next) {
     this.order_number = `RAD-${ts}-${rand}`;
   }
   next();
+});
+
+applyFieldEncryption(radiologySchema, {
+  fields: ['clinical_notes', 'findings', 'impression'],
 });
 
 module.exports = mongoose.model('Radiology', radiologySchema);

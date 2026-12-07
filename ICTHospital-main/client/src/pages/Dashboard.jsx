@@ -12,6 +12,7 @@ import {
   PlusCircle,
   FileText,
   UserPlus,
+  AlertTriangle,
 } from 'lucide-react';
 
 const Dashboard = () => {
@@ -29,17 +30,19 @@ const Dashboard = () => {
     revenue: 0,
   });
   const [recentAppointments, setRecentAppointments] = useState([]);
+  const [pharmacyAlerts, setPharmacyAlerts] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchDashboardData = async () => {
       try {
         const today = new Date().toISOString().split('T')[0];
-        const [patientsRes, apptsRes, bedsRes, accountingRes] = await Promise.all([
+        const [patientsRes, apptsRes, bedsRes, accountingRes, medAlertRes] = await Promise.all([
           api.get('/patients?limit=5'),
           api.get(`/appointments?date=${today}`),
           api.get('/reports/occupancy'),
           api.get('/accounting/summary'),
+          api.get('/medicines/alerts').catch(() => null),
         ]);
 
         setStats({
@@ -51,6 +54,9 @@ const Dashboard = () => {
         });
 
         setRecentAppointments(apptsRes.data.data.slice(0, 5));
+        if (medAlertRes?.data?.success) {
+          setPharmacyAlerts(medAlertRes.data);
+        }
       } catch (err) {
         console.error('Error fetching dashboard metrics', err);
       } finally {
@@ -209,6 +215,49 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
+
+      {pharmacyAlerts && (
+        <div className="card" style={{ marginTop: '1.25rem' }}>
+          <div className="card-header">
+            <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <AlertTriangle size={18} color="#d97706" />
+              <span>Pharmacy Low-Stock &amp; Near-Expiry Alerts</span>
+            </h2>
+            <Link to="/pharmacy" className="btn btn-secondary btn-sm">
+              <span>Open Pharmacy</span>
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
+            <span className="badge badge-danger">Low Stock: {pharmacyAlerts.counts?.lowStock || 0}</span>
+            <span className="badge badge-danger">Out of Stock: {pharmacyAlerts.counts?.outOfStock || 0}</span>
+            <span className="badge badge-warning">Near Expiry ({pharmacyAlerts.expiryWindowDays || 60}d): {pharmacyAlerts.counts?.nearExpiry || 0}</span>
+            <span className="badge badge-secondary">Expired: {pharmacyAlerts.counts?.expired || 0}</span>
+          </div>
+          {(pharmacyAlerts.data?.lowStock?.length > 0 || pharmacyAlerts.data?.nearExpiry?.length > 0 || pharmacyAlerts.data?.expired?.length > 0) ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+              {pharmacyAlerts.data.lowStock.slice(0, 4).map((m) => (
+                <div key={`low-${m._id}`} style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', border: '1px solid #fecaca', backgroundColor: '#fef2f2', fontSize: '0.84rem' }}>
+                  <div style={{ fontWeight: 700, color: '#b91c1c' }}>{m.name}</div>
+                  <div style={{ color: '#64748b' }}>
+                    Stock: <strong>{m.quantity}</strong> (Reorder level: {m.reorder_level ?? 10})
+                  </div>
+                </div>
+              ))}
+              {pharmacyAlerts.data.nearExpiry.slice(0, 4).map((m) => (
+                <div key={`exp-${m._id}`} style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', border: '1px solid #fde68a', backgroundColor: '#fffbeb', fontSize: '0.84rem' }}>
+                  <div style={{ fontWeight: 700, color: '#92400e' }}>{m.name}</div>
+                  <div style={{ color: '#64748b' }}>
+                    Expires: <strong>{m.e_date}</strong> ({m.quantity} units left)
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: '#15803d', fontSize: '0.88rem' }}>All pharmacy inventory items are above reorder level and within shelf life.</div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

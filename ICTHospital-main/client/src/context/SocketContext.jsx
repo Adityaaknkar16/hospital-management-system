@@ -117,14 +117,20 @@ export const SocketProvider = ({ children }) => {
       return;
     }
 
-    // Connect to backend Socket.IO server (defaults to origin / current host proxy or 5000)
-    const newSocket = io({
+    const rawSocketUrl = (import.meta.env.VITE_SOCKET_URL || import.meta.env.VITE_API_URL || '')
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\/api$/, '');
+
+    // Connect directly to VITE_API_URL in production (Vercel -> Render) or same-origin Vite proxy locally
+    const socketConfig = {
       path: '/socket.io',
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 5,
       reconnectionDelay: 1000,
-    });
+    };
+    const newSocket = rawSocketUrl ? io(rawSocketUrl, socketConfig) : io(socketConfig);
 
     newSocket.on('connect', () => {
       setConnected(true);

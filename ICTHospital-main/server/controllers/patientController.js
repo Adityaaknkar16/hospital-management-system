@@ -9,6 +9,12 @@ const LabOrder = require('../models/LabOrder');
 const Radiology = require('../models/Radiology');
 const Consultation = require('../models/Consultation');
 const MedicalHistory = require('../models/MedicalHistory');
+const {
+  buildPatientSearchFilter,
+  buildPatientCnicFilter,
+  buildPatientPhoneFilter,
+  stripBlindIndexHashes,
+} = require('../utils/patientSearch');
 
 const formatCnic = (raw) => {
   const value = String(raw || '').trim();
@@ -24,18 +30,7 @@ exports.getPatients = async (req, res) => {
     const limit = parseInt(req.query.limit, 10) || 25;
     const term = (req.query.q || '').trim();
 
-    const query = {};
-    if (term) {
-      const regex = new RegExp(term, 'i');
-      query.$or = [
-        { name: regex },
-        { patient_id: regex },
-        { cnic: regex },
-        { phone: regex },
-        { email: regex },
-        { old_mrn: regex },
-      ];
-    }
+    const query = buildPatientSearchFilter(term);
 
     const total = await Patient.countDocuments(query);
     const patients = await Patient.find(query)
@@ -107,7 +102,7 @@ exports.getPatientById = async (req, res) => {
 
 exports.createPatient = async (req, res) => {
   try {
-    const data = { ...req.body };
+    const data = stripBlindIndexHashes({ ...req.body });
     const allowSamePhone = Boolean(data.allow_same_phone);
     delete data.allow_same_phone;
 
@@ -121,7 +116,7 @@ exports.createPatient = async (req, res) => {
         return res.status(400).json({ success: false, message: 'A CNIC is 13 digits, written 12345-1234567-1.' });
       }
       data.cnic = normalizedCnic;
-      const sameCnic = await Patient.findOne({ cnic: normalizedCnic });
+      const sameCnic = await Patient.findOne(buildPatientCnicFilter(normalizedCnic));
       if (sameCnic) {
         return res.status(409).json({
           success: false,
@@ -131,7 +126,7 @@ exports.createPatient = async (req, res) => {
     }
 
     if (data.phone && String(data.phone).trim() && !allowSamePhone) {
-      const samePhone = await Patient.findOne({ phone: String(data.phone).trim() });
+      const samePhone = await Patient.findOne(buildPatientPhoneFilter(data.phone));
       if (samePhone) {
         return res.status(409).json({
           success: false,
@@ -168,7 +163,7 @@ exports.updatePatient = async (req, res) => {
     const patient = await Patient.findById(req.params.id);
     if (!patient) return res.status(404).json({ success: false, message: 'Patient not found' });
 
-    const data = { ...req.body };
+    const data = stripBlindIndexHashes({ ...req.body });
     const allowSamePhone = Boolean(data.allow_same_phone);
     delete data.allow_same_phone;
 
@@ -178,7 +173,7 @@ exports.updatePatient = async (req, res) => {
         return res.status(400).json({ success: false, message: 'A CNIC is 13 digits, written 12345-1234567-1.' });
       }
       data.cnic = normalizedCnic;
-      const sameCnic = await Patient.findOne({ cnic: normalizedCnic, _id: { $ne: patient._id } });
+      const sameCnic = await Patient.findOne(buildPatientCnicFilter(normalizedCnic, patient._id));
       if (sameCnic) {
         return res.status(409).json({
           success: false,
@@ -188,7 +183,7 @@ exports.updatePatient = async (req, res) => {
     }
 
     if (data.phone && String(data.phone).trim() && !allowSamePhone) {
-      const samePhone = await Patient.findOne({ phone: String(data.phone).trim(), _id: { $ne: patient._id } });
+      const samePhone = await Patient.findOne(buildPatientPhoneFilter(data.phone, patient._id));
       if (samePhone) {
         return res.status(409).json({
           success: false,

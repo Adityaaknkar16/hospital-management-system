@@ -10,6 +10,8 @@ const errorHandler = require('./middleware/errorHandler');
 const { initSocket } = require('./config/socket');
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 const httpServer = http.createServer(app);
 
 // Connect to Database
@@ -17,8 +19,26 @@ if (process.env.NODE_ENV !== 'test') {
   connectDB();
 }
 
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 const corsOptions = {
-  origin: process.env.CLIENT_URL || 'http://localhost:5173',
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true);
+    const cleanOrigin = origin.replace(/\/+$/, '');
+    if (allowedOrigins.includes('*') || allowedOrigins.includes(cleanOrigin)) {
+      return callback(null, true);
+    }
+    if (
+      process.env.ALLOW_VERCEL_PREVIEWS === 'true' &&
+      /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(cleanOrigin)
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS origin not allowed: ${origin}`), false);
+  },
   credentials: true,
 };
 
@@ -86,6 +106,13 @@ if (process.env.SERVE_CLIENT === 'true' && fs.existsSync(path.join(clientDistPat
     res.sendFile(path.join(clientDistPath, 'index.html'));
   });
 } else {
+  app.get('/', (req, res) => {
+    res.json({
+      status: 'online',
+      app: 'ICTHospital MERN Edition API',
+      health: '/api/health',
+    });
+  });
   app.use('*', (req, res) => {
     res.status(404).json({ success: false, message: `Route not found: ${req.originalUrl}` });
   });

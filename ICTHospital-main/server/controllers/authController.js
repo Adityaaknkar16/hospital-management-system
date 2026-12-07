@@ -4,6 +4,7 @@ const Patient = require('../models/Patient');
 const RolePermission = require('../models/RolePermission');
 const { DEFAULT_ROLE_PERMISSIONS } = require('../config/permissions');
 const { getJwtSecret } = require('../config/jwt');
+const { buildPatientEmailFilter } = require('../utils/patientSearch');
 
 const generateToken = (id) => {
   return jwt.sign({ id }, getJwtSecret(), {
@@ -94,7 +95,10 @@ exports.registerPatient = async (req, res) => {
       patient = await Patient.findOne({ patient_id: existing_patient_id.trim() });
     }
     if (!patient) {
-      patient = await Patient.findOne({ email: email.trim().toLowerCase() });
+      const emailFilter = buildPatientEmailFilter(email);
+      if (emailFilter) {
+        patient = await Patient.findOne(emailFilter);
+      }
     }
 
     if (!patient) {

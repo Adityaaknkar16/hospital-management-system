@@ -8,6 +8,8 @@ const medicineSchema = new mongoose.Schema(
     price: { type: Number, default: 0 },
     s_price: { type: Number, required: true, default: 0 },
     quantity: { type: Number, required: true, default: 0 },
+    reorder_level: { type: Number, default: 10, min: 0 },
+    batch_number: { type: String, default: '' },
     box: { type: String, default: '' },
     generic: { type: String, default: '' },
     company: { type: String, default: '' },

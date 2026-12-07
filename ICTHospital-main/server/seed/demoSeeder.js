@@ -39,6 +39,8 @@ const MessageTemplate = require('../models/MessageTemplate');
 const SmsLog = require('../models/SmsLog');
 const AuditLog = require('../models/AuditLog');
 const PushSubscription = require('../models/PushSubscription');
+const PharmacyStockAdjustment = require('../models/PharmacyStockAdjustment');
+const PharmacyIssue = require('../models/PharmacyIssue');
 const { calculateSharesForInvoice } = require('../services/shareCalculator');
 const { DEFAULT_ROLE_PERMISSIONS } = require('../config/permissions');
 
@@ -89,6 +91,8 @@ const seedDemoData = async () => {
       SmsLog.deleteMany({}),
       AuditLog.deleteMany({}),
       PushSubscription.deleteMany({}),
+      PharmacyStockAdjustment.deleteMany({}),
+      PharmacyIssue.deleteMany({}),
     ]);
 
     console.log('Seeding Role Permissions...');
@@ -287,7 +291,7 @@ const seedDemoData = async () => {
       Bed.create({ bed_id: 'PVT-01', number: '301', category: pvtCat.category, category_id: pvtCat._id, status: 'available' }),
     ]);
 
-    await Admission.create({
+    const admission1 = await Admission.create({
       patient: patient3._id,
       patient_name: patient3.name,
       bed: bed1._id,
@@ -306,7 +310,9 @@ const seedDemoData = async () => {
       MedicineCategory.create({ category: 'Gastrointestinal' }),
     ]);
 
-    const [amox, para, omep] = await Promise.all([
+    const nearExpiryDate = new Date(Date.now() + 20 * 86400 * 1000).toISOString().split('T')[0];
+
+    const [amox, para, omep, cef] = await Promise.all([
       Medicine.create({
         name: 'Amoxicillin 500mg',
         category: antibiotics.category,
@@ -314,6 +320,7 @@ const seedDemoData = async () => {
         price: 4.5,
         s_price: 8.0,
         quantity: 180,
+        reorder_level: 25,
         generic: 'Amoxicillin Trihydrate',
         company: 'Pfizer Ltd',
         e_date: '2028-12-31',
@@ -325,6 +332,7 @@ const seedDemoData = async () => {
         price: 1.0,
         s_price: 2.5,
         quantity: 450,
+        reorder_level: 50,
         generic: 'Acetaminophen',
         company: 'GSK Healthcare',
         e_date: '2029-06-30',
@@ -336,9 +344,22 @@ const seedDemoData = async () => {
         price: 3.0,
         s_price: 6.0,
         quantity: 90,
+        reorder_level: 20,
         generic: 'Omeprazole',
         company: 'AstraZeneca',
-        e_date: '2027-10-15',
+        e_date: nearExpiryDate,
+      }),
+      Medicine.create({
+        name: 'Ceftriaxone 1g IV',
+        category: antibiotics.category,
+        category_id: antibiotics._id,
+        price: 12.0,
+        s_price: 18.0,
+        quantity: 6,
+        reorder_level: 15,
+        generic: 'Ceftriaxone Sodium',
+        company: 'Roche',
+        e_date: '2027-09-15',
       }),
     ]);
 
@@ -435,19 +456,68 @@ const seedDemoData = async () => {
       }),
     ]);
 
-    console.log('Seeding Prescriptions...');
-    await Prescription.create({
+    console.log('Seeding Prescriptions & Inpatient Pharmacy Issues...');
+    const demoRx = await Prescription.create({
       patient: patient1._id,
       patient_name: patient1.name,
       doctor: drParker._id,
       doctor_name: drParker.name,
       date: today,
       symptom: 'Fever, sore throat, mild dry cough for 3 days',
+      diagnosis: 'Acute Pharyngitis',
       advice: 'Hydrate well, rest for 48 hours, avoid cold beverages',
       items: [
-        { medicine: amox._id, medicine_name: amox.name, dosage: '500mg', frequency: '1-0-1', days: 5, instructions: 'After food' },
-        { medicine: para._id, medicine_name: para.name, dosage: '500mg', frequency: '1-1-1', days: 3, instructions: 'SOS for fever' },
+        {
+          medicine: amox._id,
+          name: amox.name,
+          medicine_name: amox.name,
+          strength: '500mg',
+          dose: '1 capsule',
+          timing: { morning: true, afternoon: false, evening: true, night: false },
+          food_relation: 'after',
+          frequency: '1-0-1',
+          duration_days: 5,
+          days: 5,
+          instructions: 'Take after meals with full glass of water',
+        },
+        {
+          medicine: para._id,
+          name: para.name,
+          medicine_name: para.name,
+          strength: '500mg',
+          dose: '1 tablet',
+          timing: { morning: true, afternoon: true, evening: true, night: false },
+          food_relation: 'after',
+          frequency: '1-1-1',
+          duration_days: 3,
+          days: 3,
+          instructions: 'SOS for fever above 100 F',
+        },
       ],
+    });
+
+    await PharmacyIssue.create({
+      admission: admission1._id,
+      admission_number: admission1.admission_number,
+      patient: patient3._id,
+      patient_name: patient3.name,
+      prescription: demoRx._id,
+      rx_number: demoRx.rx_number,
+      items: [
+        {
+          medicine: cef._id,
+          medicine_name: cef.name,
+          strength: '1g',
+          dose: '1 vial',
+          quantity_issued: 2,
+          unit_price: cef.s_price,
+          total_price: cef.s_price * 2,
+        },
+      ],
+      total_amount: cef.s_price * 2,
+      notes: 'Initial ICU antibiotic issue (separate from nurse MAR)',
+      issued_by: pharmUser._id,
+      issued_by_name: 'Lisa Brown',
     });
 
     console.log('Seeding Lab Orders...');

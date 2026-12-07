@@ -1,16 +1,28 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
-import { ShoppingBag, Plus, AlertTriangle, Search, CheckCircle } from 'lucide-react';
+import ModalDialog from '../components/ModalDialog';
+import {
+  ShoppingBag,
+  Plus,
+  AlertTriangle,
+  Search,
+  RefreshCw,
+  BedDouble,
+  ClipboardList,
+} from 'lucide-react';
 
 const Pharmacy = () => {
   const [medicines, setMedicines] = useState([]);
-  const [categories, setCategories] = useState([]);
+  const [alerts, setAlerts] = useState(null);
+  const [adjustments, setAdjustments] = useState([]);
+  const [admissions, setAdmissions] = useState([]);
+  const [inpatientIssues, setInpatientIssues] = useState([]);
   const [patients, setPatients] = useState([]);
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState('inventory');
   const [loading, setLoading] = useState(true);
 
-  // Add Medicine Modal
+  // Add Medicine Dialog
   const [showMedModal, setShowMedModal] = useState(false);
   const [medForm, setMedForm] = useState({
     name: '',
@@ -18,10 +30,29 @@ const Pharmacy = () => {
     price: 0,
     s_price: 0,
     quantity: 100,
+    reorder_level: 15,
+    batch_number: '',
     generic: '',
     company: '',
     e_date: '2028-12-31',
   });
+
+  // Return / Stock Correction Dialog
+  const [adjustMed, setAdjustMed] = useState(null);
+  const [adjustForm, setAdjustForm] = useState({
+    type: 'return',
+    quantity: 1,
+    new_quantity: '',
+    reason: '',
+    patient_id: '',
+  });
+  const [adjusting, setAdjusting] = useState(false);
+
+  // Rx Lookup State
+  const [rxQuery, setRxQuery] = useState('');
+  const [rxResults, setRxResults] = useState([]);
+  const [searchingRx, setSearchingRx] = useState(false);
+  const [linkedPrescription, setLinkedPrescription] = useState(null);
 
   // POS Dispensing Terminal State
   const [posPatient, setPosPatient] = useState('');
@@ -31,17 +62,29 @@ const Pharmacy = () => {
   const [posReceived, setPosReceived] = useState(0);
   const [posMode, setPosMode] = useState('Cash');
 
-  const fetchMedicines = async () => {
+  // Inpatient Ward Issue State
+  const [issueAdmissionId, setIssueAdmissionId] = useState('');
+  const [issueNotes, setIssueNotes] = useState('');
+  const [issueItems, setIssueItems] = useState([]);
+  const [issuingWard, setIssuingWard] = useState(false);
+
+  const fetchPharmacyData = async () => {
     try {
       setLoading(true);
-      const [medRes, catRes, pRes] = await Promise.all([
+      const [medRes, alertRes, pRes, adjRes, admRes, issRes] = await Promise.all([
         api.get(`/medicines?q=${encodeURIComponent(search)}`),
-        api.get('/medicines/categories/all'),
-        api.get('/patients?limit=100'),
+        api.get('/medicines/alerts').catch(() => null),
+        api.get('/patients?limit=100').catch(() => null),
+        api.get('/medicines/adjustments').catch(() => null),
+        api.get('/beds/admissions?status=admitted').catch(() => null),
+        api.get('/pharmacy/issues').catch(() => null),
       ]);
-      setMedicines(medRes.data.data);
-      setCategories(catRes.data.data);
-      setPatients(pRes.data.data);
+      setMedicines(medRes.data.data || []);
+      if (alertRes?.data?.success) setAlerts(alertRes.data);
+      if (pRes?.data?.data) setPatients(pRes.data.data);
+      if (adjRes?.data?.data) setAdjustments(adjRes.data.data);
+      if (admRes?.data?.data) setAdmissions(admRes.data.data);
+      if (issRes?.data?.data) setInpatientIssues(issRes.data.data);
     } catch (err) {
       console.error(err);
     } finally {
@@ -50,7 +93,7 @@ const Pharmacy = () => {
   };
 
   useEffect(() => {
-    fetchMedicines();
+    fetchPharmacyData();
   }, [search]);
 
   const handleAddMedSubmit = async (e) => {
@@ -58,21 +101,131 @@ const Pharmacy = () => {
     try {
       await api.post('/medicines', medForm);
       setShowMedModal(false);
-      fetchMedicines();
+      setMedForm({
+        name: '',
+        category: '',
+        price: 0,
+        s_price: 0,
+        quantity: 100,
+        reorder_level: 15,
+        batch_number: '',
+        generic: '',
+        company: '',
+        e_date: '2028-12-31',
+      });
+      fetchPharmacyData();
     } catch (err) {
       alert(err.response?.data?.message || 'Error adding medicine');
     }
   };
 
+  const openAdjustDialog = (med) => {
+    setAdjustMed(med);
+    setAdjustForm({
+      type: 'return',
+      quantity: 1,
+      new_quantity: String(med.quantity),
+      reason: '',
+      patient_id: '',
+    });
+  };
+
+  const handleAdjustSubmit = async (e) => {
+    e.preventDefault();
+    if (!adjustMed) return;
+    setAdjusting(true);
+    try {
+      const payload = {
+        type: adjustForm.type,
+        reason: adjustForm.reason,
+        patient_id: adjustForm.patient_id || null,
+      };
+      if (adjustForm.type === 'correction') {
+        payload.new_quantity = Number(adjustForm.new_quantity);
+      } else {
+        payload.quantity = Number(adjustForm.quantity);
+      }
+      const res = await api.post(`/medicines/${adjustMed._id}/adjust`, payload);
+      alert(res.data.message);
+      setAdjustMed(null);
+      fetchPharmacyData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Error applying stock adjustment');
+    } finally {
+      setAdjusting(false);
+    }
+  };
+
+  const handleRxLookup = async (e) => {
+    if (e) e.preventDefault();
+    setSearchingRx(true);
+    try {
+      const res = await api.get(`/pharmacy/prescription-lookup?q=${encodeURIComponent(rxQuery.trim())}`);
+      setRxResults(res.data.data || []);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to search prescriptions');
+    } finally {
+      setSearchingRx(false);
+    }
+  };
+
+  const loadRxIntoPos = (rx) => {
+    const mapped = [];
+    for (const item of rx.items || []) {
+      const med = medicines.find(
+        (m) => m._id === item.medicine || m.name.toLowerCase() === String(item.medicine_name || item.name || '').toLowerCase()
+      );
+      if (med && med.quantity > 0) {
+        mapped.push({
+          medicine: med._id,
+          medicine_name: med.name,
+          unit_price: med.s_price,
+          quantity: Math.min(med.quantity, Math.max(1, Number(item.duration_days || item.days) || 1)),
+          max_qty: med.quantity,
+        });
+      }
+    }
+    setPosPatient(rx.patient?._id || rx.patient || '');
+    setLinkedPrescription(rx);
+    setPosItems(mapped);
+    setActiveTab('pos');
+  };
+
+  const loadRxIntoInpatientIssue = (rx) => {
+    const mapped = [];
+    for (const item of rx.items || []) {
+      const med = medicines.find(
+        (m) => m._id === item.medicine || m.name.toLowerCase() === String(item.medicine_name || item.name || '').toLowerCase()
+      );
+      if (med && med.quantity > 0) {
+        mapped.push({
+          medicine: med._id,
+          medicine_name: med.name,
+          strength: item.strength || '',
+          dose: item.dose || '',
+          quantity_issued: 1,
+          max_qty: med.quantity,
+        });
+      }
+    }
+    setLinkedPrescription(rx);
+    setIssueItems(mapped);
+    const matchingAdm = admissions.find(
+      (a) => String(a.patient?._id || a.patient) === String(rx.patient?._id || rx.patient)
+    );
+    if (matchingAdm) setIssueAdmissionId(matchingAdm._id);
+    setActiveTab('inpatient');
+  };
+
   // POS Cart management
   const addToCart = (med) => {
-    const existing = posItems.find(i => i.medicine === med._id);
+    const existing = posItems.find((i) => i.medicine === med._id);
     if (existing) {
       if (existing.quantity + 1 > med.quantity) {
         alert(`Cannot exceed available inventory (${med.quantity})`);
         return;
       }
-      setPosItems(posItems.map(i => i.medicine === med._id ? { ...i, quantity: i.quantity + 1 } : i));
+      setPosItems(posItems.map((i) => (i.medicine === med._id ? { ...i, quantity: i.quantity + 1 } : i)));
     } else {
       if (med.quantity < 1) {
         alert('Item is completely out of stock');
@@ -92,16 +245,16 @@ const Pharmacy = () => {
   };
 
   const updateCartQty = (medId, qty) => {
-    const item = posItems.find(i => i.medicine === medId);
+    const item = posItems.find((i) => i.medicine === medId);
     if (!item) return;
     if (qty > item.max_qty) {
       alert(`Max available stock is ${item.max_qty}`);
       return;
     }
     if (qty <= 0) {
-      setPosItems(posItems.filter(i => i.medicine !== medId));
+      setPosItems(posItems.filter((i) => i.medicine !== medId));
     } else {
-      setPosItems(posItems.map(i => i.medicine === medId ? { ...i, quantity: qty } : i));
+      setPosItems(posItems.map((i) => (i.medicine === medId ? { ...i, quantity: qty } : i)));
     }
   };
 
@@ -118,6 +271,7 @@ const Pharmacy = () => {
     try {
       await api.post('/pharmacy', {
         patient: posPatient || null,
+        prescription_id: linkedPrescription?._id || null,
         items: posItems,
         discount: posDiscount,
         vat: posVat,
@@ -127,69 +281,141 @@ const Pharmacy = () => {
 
       alert('Pharmacy sale completed & stock deducted!');
       setPosItems([]);
+      setLinkedPrescription(null);
       setPosReceived(0);
       setPosDiscount(0);
-      fetchMedicines();
+      fetchPharmacyData();
       setActiveTab('inventory');
     } catch (err) {
       alert(err.response?.data?.message || 'Error processing sale');
     }
   };
 
+  const addMedToIssue = (med) => {
+    const existing = issueItems.find((i) => i.medicine === med._id);
+    if (existing) {
+      if (existing.quantity_issued + 1 > med.quantity) return;
+      setIssueItems(
+        issueItems.map((i) => (i.medicine === med._id ? { ...i, quantity_issued: i.quantity_issued + 1 } : i))
+      );
+    } else if (med.quantity > 0) {
+      setIssueItems([
+        ...issueItems,
+        {
+          medicine: med._id,
+          medicine_name: med.name,
+          strength: '',
+          dose: '',
+          quantity_issued: 1,
+          max_qty: med.quantity,
+        },
+      ]);
+    }
+  };
+
+  const handleIssueToWardSubmit = async (e) => {
+    e.preventDefault();
+    if (!issueAdmissionId) {
+      alert('Select an active admission.');
+      return;
+    }
+    if (!issueItems.length) {
+      alert('Add at least one medicine to issue.');
+      return;
+    }
+    setIssuingWard(true);
+    try {
+      const res = await api.post('/pharmacy/issues', {
+        admission_id: issueAdmissionId,
+        prescription_id: linkedPrescription?._id || null,
+        items: issueItems,
+        notes: issueNotes,
+      });
+      alert(res.data.message);
+      setIssueItems([]);
+      setIssueNotes('');
+      setLinkedPrescription(null);
+      fetchPharmacyData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Error issuing ward medication');
+    } finally {
+      setIssuingWard(false);
+    }
+  };
+
+  const todayStr = new Date().toISOString().split('T')[0];
+  const nearExpiryCutoffStr = new Date(Date.now() + 60 * 86400000).toISOString().split('T')[0];
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Pharmacy Management & Dispensing</h1>
-          <p className="page-subtitle">Catalogue stock tracking, expiration alerts and point-of-sale terminal</p>
+          <h1 className="page-title">Pharmacy Management &amp; Dispensing</h1>
+          <p className="page-subtitle">Reorder alerts, audited returns/corrections, Rx lookup &amp; inpatient ward issues</p>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button className="btn btn-secondary" onClick={() => setActiveTab('pos')}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-secondary" onClick={() => setActiveTab('rx_lookup')}>
+            <Search size={16} />
+            <span>Rx Lookup</span>
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setActiveTab('pos')}>
             <ShoppingBag size={16} />
             <span>Open POS Terminal</span>
           </button>
-          <button className="btn btn-primary" onClick={() => setShowMedModal(true)}>
+          <button type="button" className="btn btn-primary" onClick={() => setShowMedModal(true)}>
             <Plus size={16} />
-            <span>Add Medicine to Stock</span>
+            <span>Add Medicine</span>
           </button>
         </div>
       </div>
 
+      {/* Low-stock & Near-Expiry Alert Strip */}
+      {alerts && alerts.counts?.totalAlerts > 0 && (
+        <div className="card" style={{ border: '1px solid #fed7aa', backgroundColor: '#fffbeb', padding: '0.9rem 1.15rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <AlertTriangle size={18} color="#d97706" />
+              <strong style={{ color: '#92400e' }}>Inventory Alerts:</strong>
+              <span className="badge badge-danger">Low Stock: {alerts.counts.lowStock}</span>
+              <span className="badge badge-danger">Out of Stock: {alerts.counts.outOfStock}</span>
+              <span className="badge badge-warning">Near Expiry ({alerts.expiryWindowDays}d): {alerts.counts.nearExpiry}</span>
+              <span className="badge badge-secondary">Expired: {alerts.counts.expired}</span>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={fetchPharmacyData}>
+              <RefreshCw size={13} />
+              <span>Refresh Alerts</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid #e2e8f0', marginBottom: '1.25rem' }}>
-        <button
-          onClick={() => setActiveTab('inventory')}
-          style={{
-            padding: '0.75rem 1rem',
-            border: 'none',
-            background: 'transparent',
-            fontWeight: 600,
-            fontSize: '0.875rem',
-            color: activeTab === 'inventory' ? '#0284c7' : '#64748b',
-            borderBottom: activeTab === 'inventory' ? '2px solid #0284c7' : '2px solid transparent',
-            cursor: 'pointer',
-          }}
-        >
-          Drug Inventory & Stock
-        </button>
-        <button
-          onClick={() => setActiveTab('pos')}
-          style={{
-            padding: '0.75rem 1rem',
-            border: 'none',
-            background: 'transparent',
-            fontWeight: 600,
-            fontSize: '0.875rem',
-            color: activeTab === 'pos' ? '#0284c7' : '#64748b',
-            borderBottom: activeTab === 'pos' ? '2px solid #0284c7' : '2px solid transparent',
-            cursor: 'pointer',
-          }}
-        >
-          Point-of-Sale (POS) Dispensing
-        </button>
+      <div className="tab-bar" role="tablist">
+        {[
+          { id: 'inventory', label: 'Drug Inventory & Reorder Levels' },
+          { id: 'rx_lookup', label: 'Rx Lookup (Patient / Rx ID)' },
+          { id: 'pos', label: 'POS Dispensing' },
+          { id: 'inpatient', label: 'Inpatient Issues (vs MAR) & Audit Log' },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab(tab.id);
+              if (tab.id === 'rx_lookup' && rxResults.length === 0) {
+                handleRxLookup();
+              }
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
-      {/* Tab: Inventory Table */}
+      {/* Tab 1: Inventory */}
       {activeTab === 'inventory' && (
         <div className="card">
           <div style={{ marginBottom: '1rem', display: 'flex', gap: '0.5rem' }}>
@@ -208,58 +434,72 @@ const Pharmacy = () => {
                 <tr>
                   <th>Drug Name</th>
                   <th>Category</th>
-                  <th>Generic Formula</th>
-                  <th>Manufacturer</th>
+                  <th>Generic / Co.</th>
                   <th>Price ($)</th>
-                  <th>Current Stock</th>
-                  <th>Expiry Date</th>
-                  <th style={{ textAlign: 'right' }}>Quick Dispense</th>
+                  <th>Stock / Reorder Level</th>
+                  <th>Expiry Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                       Loading inventory...
                     </td>
                   </tr>
                 ) : medicines.length > 0 ? (
                   medicines.map((m) => {
-                    const isLowStock = m.quantity <= 15;
+                    const reorderLvl = m.reorder_level ?? 10;
+                    const isLowStock = m.quantity <= reorderLvl;
+                    const isExpired = Boolean(m.e_date && m.e_date < todayStr);
+                    const isNearExpiry = Boolean(m.e_date && !isExpired && m.e_date <= nearExpiryCutoffStr);
                     return (
                       <tr key={m._id}>
                         <td>
                           <div style={{ fontWeight: 600 }}>{m.name}</div>
+                          {m.batch_number && <div style={{ fontSize: '0.73rem', color: '#64748b' }}>Batch: {m.batch_number}</div>}
                         </td>
                         <td>{m.category}</td>
-                        <td style={{ color: '#64748b', fontSize: '0.85rem' }}>{m.generic || '-'}</td>
-                        <td>{m.company || '-'}</td>
+                        <td style={{ color: '#64748b', fontSize: '0.84rem' }}>
+                          {m.generic || '-'} {m.company ? `(${m.company})` : ''}
+                        </td>
                         <td style={{ fontWeight: 600 }}>${m.s_price}</td>
                         <td>
-                          <span className={`badge ${isLowStock ? 'badge-danger' : 'badge-success'}`}>
-                            {m.quantity} units {isLowStock && '(Low Stock)'}
+                          <span className={`badge ${m.quantity <= 0 ? 'badge-danger' : isLowStock ? 'badge-warning' : 'badge-success'}`}>
+                            {m.quantity} / Reorder {reorderLvl}
                           </span>
                         </td>
-                        <td>{m.e_date || '-'}</td>
+                        <td>
+                          <div>{m.e_date || '-'}</div>
+                          {isExpired && <span className="badge badge-danger">Expired</span>}
+                          {isNearExpiry && <span className="badge badge-warning">Near Expiry</span>}
+                        </td>
                         <td style={{ textAlign: 'right' }}>
-                          <button
-                            className="btn btn-secondary btn-sm"
-                            disabled={m.quantity < 1}
-                            onClick={() => {
-                              addToCart(m);
-                              setActiveTab('pos');
-                            }}
-                          >
-                            <ShoppingBag size={14} />
-                            <span>Add to Cart</span>
-                          </button>
+                          <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openAdjustDialog(m)}>
+                              Return / Adjust
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={m.quantity < 1}
+                              onClick={() => {
+                                addToCart(m);
+                                setActiveTab('pos');
+                              }}
+                            >
+                              <ShoppingBag size={14} />
+                              <span>Dispense</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
                   })
                 ) : (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                       No medicines found.
                     </td>
                   </tr>
@@ -270,10 +510,92 @@ const Pharmacy = () => {
         </div>
       )}
 
-      {/* Tab: POS Dispensing Terminal */}
+      {/* Tab 2: Rx Lookup */}
+      {activeTab === 'rx_lookup' && (
+        <div className="card">
+          <div className="card-header">
+            <h2 className="card-title">Lookup Prescriptions by Patient ID or Prescription ID</h2>
+          </div>
+          <form onSubmit={handleRxLookup} style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              className="form-control"
+              style={{ flex: 1, minWidth: '240px' }}
+              placeholder="Enter Patient ID (e.g. P1001), Prescription ID (e.g. RX-1001), or Patient Name..."
+              value={rxQuery}
+              onChange={(e) => setRxQuery(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary" disabled={searchingRx}>
+              <Search size={15} />
+              <span>{searchingRx ? 'Searching...' : 'Search Rx'}</span>
+            </button>
+          </form>
+
+          <div className="table-responsive">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Rx ID &amp; Date</th>
+                  <th>Patient (MRN)</th>
+                  <th>Doctor</th>
+                  <th>Structured Medicines</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Dispense / Issue</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rxResults.length > 0 ? (
+                  rxResults.map((rx) => (
+                    <tr key={rx._id}>
+                      <td>
+                        <div style={{ fontWeight: 700, color: '#0284c7' }}>{rx.rx_number || rx._id.slice(-6)}</div>
+                        <div style={{ fontSize: '0.76rem', color: '#64748b' }}>{rx.date}</div>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{rx.patient?.name || rx.patient_name}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{rx.patient?.patient_id}</div>
+                      </td>
+                      <td>{rx.doctor?.name || rx.doctor_name}</td>
+                      <td>
+                        {(rx.items || []).map((item, idx) => (
+                          <div key={idx} style={{ fontSize: '0.82rem' }}>
+                            • <strong>{item.name || item.medicine_name}</strong> ({[item.strength, item.dose].filter(Boolean).join(' ') || item.dosage}, {item.frequency}, {item.food_relation || '-'}, {item.duration_days || item.days}d)
+                          </div>
+                        ))}
+                      </td>
+                      <td>
+                        <span className={`badge ${rx.dispense_status === 'dispensed' ? 'badge-success' : 'badge-warning'}`}>
+                          {rx.dispense_status}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => loadRxIntoPos(rx)}>
+                            Load to POS
+                          </button>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadRxIntoInpatientIssue(rx)}>
+                            Issue to Ward
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: '1.75rem' }}>
+                      Enter a Patient ID or Prescription ID to look up pending prescriptions.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: POS Dispensing Terminal */}
       {activeTab === 'pos' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.8fr', gap: '1.25rem' }}>
-          {/* Quick Drug Picker */}
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Select Medication</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '550px', overflowY: 'auto' }}>
@@ -296,6 +618,7 @@ const Pharmacy = () => {
                     </div>
                   </div>
                   <button
+                    type="button"
                     className="btn btn-primary btn-sm"
                     disabled={m.quantity < 1}
                     onClick={() => addToCart(m)}
@@ -307,17 +630,22 @@ const Pharmacy = () => {
             </div>
           </div>
 
-          {/* POS Cart & Checkout */}
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Dispensing Checkout</h3>
+            {linkedPrescription && (
+              <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '0.65rem', borderRadius: '6px', marginBottom: '0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem' }}>
+                <span>
+                  Linked Prescription: <strong>{linkedPrescription.rx_number || linkedPrescription._id}</strong>
+                </span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLinkedPrescription(null)}>
+                  Unlink
+                </button>
+              </div>
+            )}
             <form onSubmit={handleDispenseSubmit}>
               <div className="form-group">
                 <label className="form-label">Patient (Optional / Walk-in)</label>
-                <select
-                  className="form-control"
-                  value={posPatient}
-                  onChange={(e) => setPosPatient(e.target.value)}
-                >
+                <select className="form-control" value={posPatient} onChange={(e) => setPosPatient(e.target.value)}>
                   <option value="">Walk-in Retail Customer</option>
                   {patients.map((p) => (
                     <option key={p._id} value={p._id}>
@@ -327,7 +655,6 @@ const Pharmacy = () => {
                 </select>
               </div>
 
-              {/* Cart Table */}
               <div style={{ margin: '1rem 0' }}>
                 <table className="table" style={{ border: '1px solid #e2e8f0' }}>
                   <thead>
@@ -369,7 +696,6 @@ const Pharmacy = () => {
                 </table>
               </div>
 
-              {/* Totals */}
               <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '8px', marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
                   <span>Subtotal:</span>
@@ -393,11 +719,7 @@ const Pharmacy = () => {
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">Payment Mode</label>
-                  <select
-                    className="form-control"
-                    value={posMode}
-                    onChange={(e) => setPosMode(e.target.value)}
-                  >
+                  <select className="form-control" value={posMode} onChange={(e) => setPosMode(e.target.value)}>
                     <option value="Cash">Cash</option>
                     <option value="Card">Debit / Credit Card</option>
                     <option value="Online">Online Transfer</option>
@@ -421,127 +743,420 @@ const Pharmacy = () => {
                 </div>
               )}
 
-              <button
-                type="submit"
-                className="btn btn-success"
-                style={{ width: '100%', padding: '0.75rem' }}
-                disabled={!posItems.length}
-              >
-                Complete Dispense & Print Receipt
+              <button type="submit" className="btn btn-success" style={{ width: '100%', padding: '0.75rem' }} disabled={!posItems.length}>
+                Complete Dispense
               </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* Add Medicine Modal */}
-      {showMedModal && (
-        <div className="modal-overlay">
-          <div className="modal-dialog">
-            <div className="modal-header">
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Add Medicine to Inventory</h3>
-              <button
-                type="button"
-                onClick={() => setShowMedModal(false)}
-                style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '1.25rem' }}
-              >
-                &times;
-              </button>
-            </div>
-            <form onSubmit={handleAddMedSubmit}>
-              <div className="modal-body">
+      {/* Tab 4: Inpatient Ward Issues (Issued vs MAR) + Stock Adjustments Audit Log */}
+      {activeTab === 'inpatient' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: '1.25rem' }}>
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <BedDouble size={17} color="#0284c7" />
+                  <span>Issue Medicine Against Admission</span>
+                </h3>
+              </div>
+              <form onSubmit={handleIssueToWardSubmit}>
                 <div className="form-group">
-                  <label className="form-label">Commercial Brand Name *</label>
+                  <label className="form-label">Active Admission ID *</label>
+                  <select
+                    className="form-control"
+                    value={issueAdmissionId}
+                    onChange={(e) => setIssueAdmissionId(e.target.value)}
+                    required
+                  >
+                    <option value="">-- Select Admitted Patient --</option>
+                    {admissions.map((adm) => (
+                      <option key={adm._id} value={adm._id}>
+                        {adm.admission_number || adm._id.slice(-6)} — {adm.patient?.name || adm.patient_name} (Bed {adm.bed_number})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Add Medicine from Stock</label>
+                  <select
+                    className="form-control"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const med = medicines.find((m) => m._id === e.target.value);
+                      if (med) addMedToIssue(med);
+                      e.target.value = '';
+                    }}
+                  >
+                    <option value="">-- Add medicine to ward issue --</option>
+                    {medicines
+                      .filter((m) => m.quantity > 0)
+                      .map((m) => (
+                        <option key={m._id} value={m._id}>
+                          {m.name} (Avail: {m.quantity})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                {issueItems.length > 0 && (
+                  <div style={{ marginBottom: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.6rem' }}>
+                    {issueItems.map((it, idx) => (
+                      <div key={it.medicine} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
+                        <strong style={{ fontSize: '0.84rem', flex: 1 }}>{it.medicine_name}</strong>
+                        <input
+                          type="number"
+                          min={1}
+                          max={it.max_qty}
+                          className="form-control"
+                          style={{ width: '70px' }}
+                          value={it.quantity_issued}
+                          onChange={(e) => {
+                            const updated = [...issueItems];
+                            updated[idx].quantity_issued = Number(e.target.value);
+                            setIssueItems(updated);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-outline-danger btn-sm"
+                          onClick={() => setIssueItems(issueItems.filter((_, i) => i !== idx))}
+                        >
+                          &times;
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label className="form-label">Ward Issue Notes</label>
                   <input
                     type="text"
                     className="form-control"
-                    placeholder="e.g. Augmentin 625mg"
-                    value={medForm.name}
-                    onChange={(e) => setMedForm({ ...medForm, name: e.target.value })}
-                    required
+                    placeholder="e.g. Ward dose supply; nurse to record MAR administration"
+                    value={issueNotes}
+                    onChange={(e) => setIssueNotes(e.target.value)}
                   />
                 </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">Category *</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="e.g. Antibiotics"
-                      value={medForm.category}
-                      onChange={(e) => setMedForm({ ...medForm, category: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Generic Chemical Formula</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="e.g. Co-amoxiclav"
-                      value={medForm.generic}
-                      onChange={(e) => setMedForm({ ...medForm, generic: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">Selling Price ($) *</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={medForm.s_price}
-                      onChange={(e) => setMedForm({ ...medForm, s_price: Number(e.target.value) })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Initial Stock Quantity *</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={medForm.quantity}
-                      onChange={(e) => setMedForm({ ...medForm, quantity: Number(e.target.value) })}
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">Manufacturer / Company</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={medForm.company}
-                      onChange={(e) => setMedForm({ ...medForm, company: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Expiration Date</label>
-                    <input
-                      type="date"
-                      className="form-control"
-                      value={medForm.e_date}
-                      onChange={(e) => setMedForm({ ...medForm, e_date: e.target.value })}
-                    />
-                  </div>
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowMedModal(false)}>
-                  Cancel
+
+                <button type="submit" className="btn btn-primary" disabled={issuingWard || !issueItems.length}>
+                  {issuingWard ? 'Issuing to Ward...' : 'Record Pharmacy Issue (Separate from MAR)'}
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Add to Catalogue
-                </button>
+              </form>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">Issued to Inpatient Ward (Awaiting / Separate from Nurse MAR)</h3>
               </div>
-            </form>
+              <div className="table-responsive">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Issue #</th>
+                      <th>Admission / Patient</th>
+                      <th>Medicines Issued</th>
+                      <th>Issued By</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inpatientIssues.length > 0 ? (
+                      inpatientIssues.map((iss) => (
+                        <tr key={iss._id}>
+                          <td style={{ fontWeight: 700, color: '#0284c7' }}>{iss.issue_number || iss._id.slice(-6)}</td>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{iss.admission?.admission_number || iss.admission_number || '-'}</div>
+                            <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                              {iss.patient?.name || iss.patient_name} (Bed {iss.admission?.bed_number || '-'})
+                            </div>
+                          </td>
+                          <td>
+                            {(iss.items || []).map((it, idx) => (
+                              <div key={idx} style={{ fontSize: '0.82rem' }}>
+                                • {it.medicine_name} &times; <strong>{it.quantity_issued}</strong>
+                              </div>
+                            ))}
+                          </td>
+                          <td style={{ fontSize: '0.8rem' }}>{iss.issued_by_name}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>
+                          No inpatient ward issues recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* Returns & Stock Corrections Log */}
+          <div className="card">
+            <div className="card-header">
+              <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <ClipboardList size={17} color="#0284c7" />
+                <span>Audited Stock Returns &amp; Corrections</span>
+              </h3>
+            </div>
+            <div className="table-responsive">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Medicine</th>
+                    <th>Type</th>
+                    <th>Delta</th>
+                    <th>Prev &rarr; New</th>
+                    <th>Reason (Audited)</th>
+                    <th>Adjusted By</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adjustments.length > 0 ? (
+                    adjustments.map((adj) => (
+                      <tr key={adj._id}>
+                        <td style={{ fontWeight: 600 }}>{adj.medicine_name}</td>
+                        <td>
+                          <span className={`badge ${adj.type === 'return' ? 'badge-info' : 'badge-warning'}`}>
+                            {adj.type}
+                          </span>
+                        </td>
+                        <td style={{ fontWeight: 700, color: adj.quantity_delta >= 0 ? '#15803d' : '#dc2626' }}>
+                          {adj.quantity_delta >= 0 ? `+${adj.quantity_delta}` : adj.quantity_delta}
+                        </td>
+                        <td>{adj.previous_quantity} &rarr; {adj.new_quantity}</td>
+                        <td>{adj.reason}</td>
+                        <td style={{ fontSize: '0.8rem', color: '#64748b' }}>{adj.adjusted_by_name}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>
+                        No stock returns or corrections logged yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
+
+      {/* Add Medicine Dialog */}
+      <ModalDialog open={showMedModal} onClose={() => setShowMedModal(false)} title="Add Medicine to Inventory">
+        <form onSubmit={handleAddMedSubmit}>
+          <div className="modal-body">
+            <div className="form-group">
+              <label className="form-label">Commercial Brand Name *</label>
+              <input
+                type="text"
+                className="form-control"
+                placeholder="e.g. Augmentin 625mg"
+                value={medForm.name}
+                onChange={(e) => setMedForm({ ...medForm, name: e.target.value })}
+                required
+              />
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label">Category *</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. Antibiotics"
+                  value={medForm.category}
+                  onChange={(e) => setMedForm({ ...medForm, category: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Generic Formula</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. Co-amoxiclav"
+                  value={medForm.generic}
+                  onChange={(e) => setMedForm({ ...medForm, generic: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label">Selling Price ($) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="form-control"
+                  value={medForm.s_price}
+                  onChange={(e) => setMedForm({ ...medForm, s_price: Number(e.target.value) })}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Initial Stock Qty *</label>
+                <input
+                  type="number"
+                  className="form-control"
+                  value={medForm.quantity}
+                  onChange={(e) => setMedForm({ ...medForm, quantity: Number(e.target.value) })}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Reorder Level *</label>
+                <input
+                  type="number"
+                  min="0"
+                  className="form-control"
+                  value={medForm.reorder_level}
+                  onChange={(e) => setMedForm({ ...medForm, reorder_level: Number(e.target.value) })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label">Batch Number</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={medForm.batch_number}
+                  onChange={(e) => setMedForm({ ...medForm, batch_number: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Manufacturer</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={medForm.company}
+                  onChange={(e) => setMedForm({ ...medForm, company: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Expiration Date</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={medForm.e_date}
+                  onChange={(e) => setMedForm({ ...medForm, e_date: e.target.value })}
+                />
+              </div>
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={() => setShowMedModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary">
+              Add to Catalogue
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Stock Return / Correction Dialog */}
+      <ModalDialog
+        open={Boolean(adjustMed)}
+        onClose={() => setAdjustMed(null)}
+        title={`Stock Return / Correction — ${adjustMed?.name || ''}`}
+      >
+        {adjustMed && (
+          <form onSubmit={handleAdjustSubmit}>
+            <div className="modal-body">
+              <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.86rem' }}>
+                Current Stock: <strong>{adjustMed.quantity}</strong> | Reorder Level: <strong>{adjustMed.reorder_level ?? 10}</strong>
+              </div>
+
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Adjustment Type *</label>
+                  <select
+                    className="form-control"
+                    value={adjustForm.type}
+                    onChange={(e) => setAdjustForm({ ...adjustForm, type: e.target.value })}
+                  >
+                    <option value="return">Patient / Ward Return (+ stock)</option>
+                    <option value="correction">Physical Stock Count Correction</option>
+                    <option value="restock">Supplier Restock (+ stock)</option>
+                  </select>
+                </div>
+
+                {adjustForm.type === 'correction' ? (
+                  <div className="form-group">
+                    <label className="form-label">Corrected Physical Quantity *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control"
+                      value={adjustForm.new_quantity}
+                      onChange={(e) => setAdjustForm({ ...adjustForm, new_quantity: e.target.value })}
+                      required
+                    />
+                  </div>
+                ) : (
+                  <div className="form-group">
+                    <label className="form-label">Quantity Returned / Added *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      className="form-control"
+                      value={adjustForm.quantity}
+                      onChange={(e) => setAdjustForm({ ...adjustForm, quantity: Number(e.target.value) })}
+                      required
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Patient (Optional, for returns)</label>
+                <select
+                  className="form-control"
+                  value={adjustForm.patient_id}
+                  onChange={(e) => setAdjustForm({ ...adjustForm, patient_id: e.target.value })}
+                >
+                  <option value="">-- Not tied to a patient --</option>
+                  {patients.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} ({p.patient_id})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Mandatory Reason (Logged to AuditLog) *</label>
+                <textarea
+                  className="form-control"
+                  rows={2}
+                  placeholder="e.g. Unused blister pack returned on discharge / physical count reconciliation"
+                  value={adjustForm.reason}
+                  onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary" onClick={() => setAdjustMed(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={adjusting}>
+                {adjusting ? 'Saving...' : 'Save Adjustment & Log Audit'}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
     </div>
   );
 };
 
 export default Pharmacy;
-

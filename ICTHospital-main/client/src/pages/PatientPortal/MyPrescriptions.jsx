@@ -75,13 +75,16 @@ const MyPrescriptions = () => {
                       <Pill size={24} />
                     </div>
                     <div>
-                      <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0f172a' }}>
-                        Prescription by {rx.doctor?.name || rx.doctor_name}
+                      <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <span>Prescription by {rx.doctor?.name || rx.doctor_name}</span>
+                        {rx.rx_number && (
+                          <span className="badge badge-info">{rx.rx_number}</span>
+                        )}
                       </div>
-                      <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', gap: '0.75rem' }}>
-                        <span>📅 Date: {rx.date}</span>
-                        <span>🏥 {rx.doctor?.department || 'Outpatient Clinic'}</span>
-                        <span>💊 {rx.items?.length || 0} Medications</span>
+                      <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                        <span>Date: {rx.date}</span>
+                        <span>{rx.doctor?.department || 'Outpatient Clinic'} ({rx.doctor?.room_number || 'Room 101'})</span>
+                        <span>{rx.items?.length || 0} Medications</span>
                       </div>
                     </div>
                   </div>
@@ -121,21 +124,22 @@ const MyPrescriptions = () => {
                         Medication Schedule
                       </h4>
                       <div className="table-responsive">
-                        <table className="table" style={{ fontSize: '0.85rem' }}>
+                        <table className="table" style={{ fontSize: '0.84rem' }}>
                           <thead>
                             <tr style={{ backgroundColor: '#f8fafc' }}>
                               <th>Medicine</th>
-                              <th>Dosage</th>
-                              <th>Daily Timing (M-A-E-N)</th>
-                              <th>Relation to Food</th>
+                              <th>Strength &amp; Dose</th>
+                              <th>Timing (M-A-E-N)</th>
+                              <th>Food Relation</th>
                               <th>Duration</th>
+                              <th>Instructions</th>
                             </tr>
                           </thead>
                           <tbody>
                             {rx.items?.map((item, idx) => (
                               <tr key={idx}>
-                                <td style={{ fontWeight: 700 }}>{item.medicine_name}</td>
-                                <td>{item.dosage}</td>
+                                <td style={{ fontWeight: 700 }}>{item.name || item.medicine_name}</td>
+                                <td>{[item.strength, item.dose].filter(Boolean).join(' • ') || item.dosage || '-'}</td>
                                 <td>
                                   <span style={{
                                     backgroundColor: '#e0f2fe',
@@ -147,9 +151,22 @@ const MyPrescriptions = () => {
                                   }}>
                                     {item.frequency}
                                   </span>
+                                  {item.timing && (
+                                    <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
+                                      {[
+                                        item.timing.morning && 'Morning',
+                                        item.timing.afternoon && 'Afternoon',
+                                        item.timing.evening && 'Evening',
+                                        item.timing.night && 'Night',
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' • ')}
+                                    </div>
+                                  )}
                                 </td>
-                                <td>{item.food_relation || item.instructions}</td>
-                                <td>{item.days} days</td>
+                                <td style={{ textTransform: 'capitalize' }}>{item.food_relation || '-'}</td>
+                                <td>{item.duration_days || item.days} days</td>
+                                <td>{item.instructions || '-'}</td>
                               </tr>
                             ))}
                           </tbody>

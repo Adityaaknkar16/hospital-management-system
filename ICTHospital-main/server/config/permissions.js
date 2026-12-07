@@ -88,7 +88,10 @@ const PERMISSIONS = [
   'medicine_delete',
   'pharmacy_sale',
   'pharmacy_stock_view',
+  'pharmacy_stock_adjust',
   'pharmacy_dispense_rx',
+  'pharmacy_inpatient_issue',
+  'pharmacy_issue_view',
   'view_pharmacy_reports',
 
   // Staff & Departments
@@ -164,7 +167,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'diagnostic_report_view', 'diagnostic_report_add',
     'medicine_view', 'doctor_view', 'department_view',
     'consultation_view', 'consultation_add', 'doctor_schedule',
-    'opd_awaiting_reports', 'doctor_share_view', 'notification_view', 'push_subscribe',
+    'opd_awaiting_reports', 'doctor_share_view', 'pharmacy_issue_view', 'notification_view', 'push_subscribe',
   ],
   [ROLES.NURSE]: [
     'patient_view', 'patient_medical_history',
@@ -172,7 +175,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'admission_view', 'admission_add', 'admission_discharge', 'admission_request_view',
     'bed_view', 'bed_allot', 'bed_release', 'ward_view',
     'prescription_view', 'lab_test_view', 'lab_test_update',
-    'medicine_view', 'nurse_view', 'shift_handover_manage',
+    'medicine_view', 'nurse_view', 'shift_handover_manage', 'pharmacy_issue_view',
     'opd_awaiting_reports', 'notification_view', 'push_subscribe',
   ],
   [ROLES.NURSING_SUPERVISOR]: [
@@ -180,7 +183,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'admission_view', 'admission_add', 'admission_discharge', 'admission_request_view',
     'bed_view', 'bed_allot', 'bed_release', 'ward_view',
     'nurse_view', 'nurse_supervisor_view', 'assign_nurse', 'shift_handover_manage',
-    'prescription_view', 'notification_view', 'push_subscribe',
+    'prescription_view', 'pharmacy_issue_view', 'notification_view', 'push_subscribe',
   ],
   [ROLES.RECEPTIONIST]: [
     'patient_view', 'patient_add', 'patient_update', 'patient_medical_history',
@@ -201,8 +204,10 @@ const DEFAULT_ROLE_PERMISSIONS = {
   ],
   [ROLES.PHARMACIST]: [
     'medicine_view', 'medicine_add', 'medicine_update',
-    'pharmacy_sale', 'pharmacy_stock_view', 'pharmacy_dispense_rx', 'view_pharmacy_reports',
-    'prescription_view', 'notification_view', 'push_subscribe',
+    'pharmacy_sale', 'pharmacy_stock_view', 'pharmacy_stock_adjust',
+    'pharmacy_dispense_rx', 'pharmacy_inpatient_issue', 'pharmacy_issue_view',
+    'view_pharmacy_reports', 'prescription_view', 'admission_view',
+    'notification_view', 'push_subscribe',
   ],
   [ROLES.LABORATORIST]: [
     'lab_test_view', 'lab_test_add', 'lab_test_update',

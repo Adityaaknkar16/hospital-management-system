@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { applyFieldEncryption } = require('../utils/mongooseEncryption');
 
 const pushSubscriptionSchema = new mongoose.Schema(
   {
@@ -24,5 +25,9 @@ const pushSubscriptionSchema = new mongoose.Schema(
 );
 
 pushSubscriptionSchema.index({ user: 1, endpoint: 1 }, { unique: true });
+
+applyFieldEncryption(pushSubscriptionSchema, {
+  fields: ['keys.p256dh', 'keys.auth'],
+});
 
 module.exports = mongoose.model('PushSubscription', pushSubscriptionSchema);

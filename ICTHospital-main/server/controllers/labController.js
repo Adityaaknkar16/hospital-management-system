@@ -3,8 +3,45 @@ const LabCategory = require('../models/LabCategory');
 const Patient = require('../models/Patient');
 const Doctor = require('../models/Doctor');
 const User = require('../models/User');
-const { emitToRole, emitToPatient, emitToAll, notifyUser } = require('../config/socket');
+const socketService = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
+const { saveLabReportFile, readLabReportFile } = require('../utils/fileStorage');
+
+const notifyReportReady = async (order) => {
+  const patientId = order.patient?._id || order.patient;
+  const doctorId = order.doctor?._id || order.doctor;
+
+  socketService.emitToPatient(patientId, 'lab:report_ready', {
+    orderId: order._id,
+    order_number: order.order_number,
+    payment_status: order.payment_status,
+    has_report_file: Boolean(order.report_file?.storage_key || order.report_file_url),
+  });
+
+  const patientUser = await User.findOne({ patient_id: patientId });
+  if (patientUser) {
+    await socketService.notifyUser({
+      userId: patientUser._id,
+      title: `Report Ready: ${order.order_number}`,
+      message: 'Your laboratory test results and report are ready in your portal.',
+      type: 'clinical',
+      link: '/portal/lab-reports',
+    });
+  }
+
+  if (doctorId) {
+    const doctorDoc = await Doctor.findById(doctorId).select('user_id name').lean();
+    if (doctorDoc?.user_id) {
+      await socketService.notifyUser({
+        userId: doctorDoc.user_id,
+        title: `Lab Report Ready: ${order.order_number}`,
+        message: `Diagnostic report for ${order.patient_name || 'patient'} is ready to review in the patient record.`,
+        type: 'clinical',
+        link: `/patients/${patientId}`,
+      });
+    }
+  }
+};
 
 exports.getLabOrders = async (req, res) => {
   try {
@@ -45,6 +82,7 @@ exports.createLabOrder = async (req, res) => {
       patient,
       doctor,
       appointment_id,
+      admission_id = null,
       date,
       priority = 'routine',
       instructions = '',
@@ -71,6 +109,7 @@ exports.createLabOrder = async (req, res) => {
       doctor,
       doctor_name: doctorDoc.name,
       appointment_id: appointment_id || null,
+      admission_id: admission_id || null,
       date: date || new Date().toISOString().split('T')[0],
       priority,
       instructions,
@@ -86,7 +125,7 @@ exports.createLabOrder = async (req, res) => {
 
     // Real-time broadcasts
     // 1. Alert Lab Technicians
-    emitToRole('laboratorist', 'lab:new_order', {
+    socketService.emitToRole('laboratorist', 'lab:new_order', {
       orderId: order._id,
       order_number: order.order_number,
       patient_name: patientDoc.name,
@@ -95,7 +134,7 @@ exports.createLabOrder = async (req, res) => {
     });
 
     // 2. Alert Patient App
-    emitToPatient(patientDoc._id, 'lab:order_placed', {
+    socketService.emitToPatient(patientDoc._id, 'lab:order_placed', {
       orderId: order._id,
       order_number: order.order_number,
       tests: order.tests.map((t) => t.test_name),
@@ -107,7 +146,7 @@ exports.createLabOrder = async (req, res) => {
     // 3. In-app notification
     const patientUser = await User.findOne({ patient_id: patientDoc._id });
     if (patientUser) {
-      await notifyUser({
+      await socketService.notifyUser({
         userId: patientUser._id,
         title: `Lab Investigation Ordered: ${order.order_number}`,
         message: `Dr. ${doctorDoc.name} ordered ${order.tests.length} tests. Please report to ${order.room_number}.`,
@@ -154,12 +193,12 @@ exports.updateSampleStatus = async (req, res) => {
     await order.save();
 
     // Broadcast status update
-    emitToPatient(order.patient._id, 'lab:status_changed', {
+    socketService.emitToPatient(order.patient._id, 'lab:status_changed', {
       order_number: order.order_number,
       sample_status,
       timestamp: new Date(),
     });
-    emitToRole('doctor', 'lab:status_changed', {
+    socketService.emitToRole('doctor', 'lab:status_changed', {
       order_number: order.order_number,
       sample_status,
     });
@@ -215,21 +254,7 @@ exports.saveResults = async (req, res) => {
 
     // If report is completed, notify patient and ordering doctor
     if (order.status === 'completed') {
-      emitToPatient(order.patient._id, 'lab:report_ready', {
-        order_number: order.order_number,
-        payment_status: order.payment_status,
-      });
-
-      const patientUser = await User.findOne({ patient_id: order.patient._id });
-      if (patientUser) {
-        await notifyUser({
-          userId: patientUser._id,
-          title: `Report Ready: ${order.order_number}`,
-          message: `Your laboratory test results are now compiled and available in your portal.`,
-          type: 'clinical',
-          link: '/portal/lab-reports',
-        });
-      }
+      await notifyReportReady(order);
     }
 
     await logAuditAction({
@@ -245,6 +270,96 @@ exports.saveResults = async (req, res) => {
     res.json({ success: true, message: 'Lab results saved successfully', data: order });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.uploadReportFile = async (req, res) => {
+  try {
+    const order = await LabOrder.findById(req.params.id).populate('patient').populate('doctor');
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Lab order not found' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'Please select a PDF or image report file to upload.' });
+    }
+
+    const saved = await saveLabReportFile({
+      buffer: req.file.buffer,
+      mimeType: req.file.mimetype,
+      originalName: req.file.originalname,
+      orderNumber: order.order_number,
+    });
+
+    const uploaderName = req.user ? `${req.user.firstname} ${req.user.lastname}`.trim() || req.user.login : 'Lab Staff';
+    order.report_file = {
+      ...saved,
+      uploaded_at: new Date(),
+      uploaded_by: req.user?._id || null,
+      uploaded_by_name: uploaderName,
+    };
+    order.report_file_url = `/api/lab/${order._id}/report-file`;
+
+    const markReady = req.body?.mark_ready === 'true' || req.body?.mark_ready === true;
+    if (markReady) {
+      order.status = 'completed';
+      order.sample_status = 'completed';
+      if (!order.report_date) {
+        order.report_date = new Date().toISOString().split('T')[0];
+      }
+    }
+
+    await order.save();
+
+    if (markReady) {
+      await notifyReportReady(order);
+    }
+
+    await logAuditAction({
+      userId: req.user?._id,
+      action: 'lab_report_uploaded',
+      module: 'clinical',
+      entityId: order._id,
+      entityType: 'LabOrder',
+      details: {
+        order_number: order.order_number,
+        file_name: saved.original_name,
+        mime_type: saved.mime_type,
+        size: saved.size,
+        storage_driver: saved.storage_driver,
+      },
+      req,
+    });
+
+    res.json({
+      success: true,
+      message: `Uploaded lab report "${saved.original_name}" for ${order.order_number}`,
+      data: order,
+    });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+exports.downloadReportFile = async (req, res) => {
+  try {
+    const order = await LabOrder.findById(req.params.id);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Lab order not found' });
+    }
+    if (!order.report_file?.storage_key) {
+      return res.status(404).json({ success: false, message: 'No uploaded report file exists for this order.' });
+    }
+
+    const buf = await readLabReportFile(order.report_file);
+    const safeName = (order.report_file.original_name || order.report_file.filename || 'lab-report').replace(/["\r\n]/g, '');
+
+    res.setHeader('Content-Type', order.report_file.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(buf);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 };
 

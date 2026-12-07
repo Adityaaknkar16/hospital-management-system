@@ -1,22 +1,65 @@
 const MedicalHistory = require('../models/MedicalHistory');
 const Patient = require('../models/Patient');
+const { blindIndex, escapeRegex } = require('../utils/encryption');
 
 exports.getHistoryEntries = async (req, res) => {
   try {
     const { patient = '', q = '' } = req.query;
-    const filter = {};
-    if (patient) filter.patient = patient;
-    if (q.trim()) {
-      const regex = new RegExp(q.trim(), 'i');
-      filter.$or = [{ title: regex }, { description: regex }, { patient_name: regex }, { category: regex }];
+    const baseFilter = {};
+    if (patient) baseFilter.patient = patient;
+
+    const term = String(q || '').trim();
+    if (!term) {
+      const entries = await MedicalHistory.find(baseFilter)
+        .populate('patient', 'name patient_id phone')
+        .sort({ date: -1, createdAt: -1 })
+        .limit(200);
+      return res.json({ success: true, count: entries.length, data: entries });
     }
 
-    const entries = await MedicalHistory.find(filter)
+    const lowerTerm = term.toLowerCase();
+    const safeRegex = new RegExp(escapeRegex(term), 'i');
+    const titleHash = blindIndex(term, 'history.title', 'default');
+
+    // Fetch exact blind-index / metadata hits OR recent entries when scoped to search decrypted clinical text
+    const queryFilter = patient
+      ? baseFilter
+      : {
+          ...baseFilter,
+          $or: [
+            { title_hash: titleHash },
+            { patient_name: safeRegex },
+            { category: safeRegex },
+            { title: safeRegex },
+            { description: safeRegex },
+          ],
+        };
+
+    let entries = await MedicalHistory.find(queryFilter)
       .populate('patient', 'name patient_id phone')
       .sort({ date: -1, createdAt: -1 })
-      .limit(200);
+      .limit(250);
 
-    res.json({ success: true, count: entries.length, data: entries });
+    // If unscoped search returned fewer matches than limit due to encrypted title/description, also scan recent decrypted entries
+    if (!patient && entries.length === 0) {
+      const recent = await MedicalHistory.find(baseFilter)
+        .populate('patient', 'name patient_id phone')
+        .sort({ date: -1, createdAt: -1 })
+        .limit(250);
+      entries = recent;
+    }
+
+    const filtered = entries
+      .filter(
+        (e) =>
+          String(e.title || '').toLowerCase().includes(lowerTerm) ||
+          String(e.description || '').toLowerCase().includes(lowerTerm) ||
+          String(e.patient_name || '').toLowerCase().includes(lowerTerm) ||
+          String(e.category || '').toLowerCase().includes(lowerTerm)
+      )
+      .slice(0, 200);
+
+    res.json({ success: true, count: filtered.length, data: filtered });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

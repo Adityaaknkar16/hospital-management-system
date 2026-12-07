@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { applyFieldEncryption } = require('../utils/mongooseEncryption');
 
 const paymentGatewaySchema = new mongoose.Schema(
   {
@@ -28,6 +29,10 @@ paymentGatewaySchema.methods.toSafeJSON = function () {
     updatedAt: this.updatedAt,
   };
 };
+
+applyFieldEncryption(paymentGatewaySchema, {
+  fields: ['merchant_key', 'salt', 'APIUsername', 'APIPassword', 'APISignature'],
+});
 
 module.exports = mongoose.model('PaymentGateway', paymentGatewaySchema);
 

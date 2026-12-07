@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { applyFieldEncryption } = require('../utils/mongooseEncryption');
 
 const labTestItemSchema = new mongoose.Schema({
   test_name: { type: String, required: true },
@@ -19,6 +20,7 @@ const labOrderSchema = new mongoose.Schema(
     doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor', required: true },
     doctor_name: { type: String, default: '' },
     appointment_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Appointment', default: null },
+    admission_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Admission', default: null, index: true },
     date: { type: String, default: () => new Date().toISOString().split('T')[0] },
     priority: {
       type: String,
@@ -45,6 +47,17 @@ const labOrderSchema = new mongoose.Schema(
     report_date: { type: String, default: '' },
     report_summary: { type: String, default: '' },
     report_file_url: { type: String, default: '' },
+    report_file: {
+      filename: { type: String, default: '' },
+      original_name: { type: String, default: '' },
+      mime_type: { type: String, default: '' },
+      size: { type: Number, default: 0 },
+      storage_driver: { type: String, enum: ['local', 's3', ''], default: '' },
+      storage_key: { type: String, default: '' },
+      uploaded_at: { type: Date, default: null },
+      uploaded_by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      uploaded_by_name: { type: String, default: '' },
+    },
     status: { type: String, enum: ['pending', 'part-reported', 'completed'], default: 'pending' },
     emergency_override: {
       is_overridden: { type: Boolean, default: false },
@@ -72,6 +85,11 @@ labOrderSchema.pre('save', async function (next) {
   }
 
   next();
+});
+
+applyFieldEncryption(labOrderSchema, {
+  fields: ['instructions', 'report_summary', 'emergency_override.override_reason'],
+  arraySubfields: [{ arrayPath: 'tests', fields: ['result'] }],
 });
 
 module.exports = mongoose.model('LabOrder', labOrderSchema);

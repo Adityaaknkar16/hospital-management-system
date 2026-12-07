@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { applyFieldEncryption } = require('../utils/mongooseEncryption');
 
 const consultationSchema = new mongoose.Schema(
   {
@@ -37,5 +38,26 @@ const consultationSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+applyFieldEncryption(consultationSchema, {
+  fields: [
+    'chief_complaint',
+    'presenting_complaint',
+    'history',
+    'provisional_diagnosis',
+    'diagnosis',
+    'treatment_plan',
+    'plan',
+    'treatment',
+    'follow_up_notes',
+    'allergies',
+    'notes',
+    'vitals.b_p',
+    'vitals.pulse',
+    'vitals.temprature',
+    'vitals.weight',
+  ],
+  jsonFields: ['examination', 'past_history', 'social_history', 'specialty', 'immunizations'],
+});
 
 module.exports = mongoose.model('Consultation', consultationSchema);

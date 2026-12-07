@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import { useSocket } from '../../context/SocketContext';
+import ModalDialog from '../../components/ModalDialog';
+import { openAuthenticatedReportFile } from '../../utils/blobFile';
 import {
   FlaskConical,
   Lock,
@@ -122,10 +124,11 @@ const MyLabReports = () => {
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', gap: '0.75rem', marginTop: '2px' }}>
-                        <span>📅 Date: {order.date}</span>
-                        <span>👨‍⚕️ Dr. {order.doctor_name || order.doctor?.name}</span>
-                        <span>📍 {order.room_number || 'Room 108'}</span>
+                      <div style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '2px' }}>
+                        <span>Date: {order.date}</span>
+                        <span>Dr. {order.doctor_name || order.doctor?.name}</span>
+                        <span>Room: {order.room_number || 'Lab Diagnostics - Room 108'}</span>
+                        <span>Slot: {order.slot_time || '9:00 AM - 5:00 PM'}</span>
                       </div>
                     </div>
                   </div>
@@ -143,15 +146,33 @@ const MyLabReports = () => {
                       </button>
                     )}
                     {order.isUnlocked && (
-                      <button
-                        className="btn btn-secondary btn-sm no-print"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          window.print();
-                        }}
-                      >
-                        <Printer size={14} /> Print Report
-                      </button>
+                      <div style={{ display: 'flex', gap: '0.45rem' }}>
+                        {order.has_report_file && order.report_file_url && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm no-print"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAuthenticatedReportFile(
+                                order.report_file_url,
+                                order.report_file_name || `${order.order_number}-report`
+                              ).catch((err) => alert(err.response?.data?.message || 'Unable to open report file'));
+                            }}
+                          >
+                            Open Uploaded File
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm no-print"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            window.print();
+                          }}
+                        >
+                          <Printer size={14} /> Print Report
+                        </button>
+                      </div>
                     )}
                     {isExpanded ? <ChevronUp size={20} color="#64748b" /> : <ChevronDown size={20} color="#64748b" />}
                   </div>
@@ -256,20 +277,14 @@ const MyLabReports = () => {
         </div>
       )}
 
-      {/* Mock Payment Modal */}
-      {payingOrder && (
-        <div className="modal-overlay">
-          <div className="modal-dialog" style={{ maxWidth: '440px' }}>
-            <div className="modal-header">
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Unlock Laboratory Report</h3>
-              <button
-                type="button"
-                onClick={() => setPayingOrder(null)}
-                style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '1.25rem' }}
-              >
-                &times;
-              </button>
-            </div>
+      {/* Lab Payment Dialog */}
+      <ModalDialog
+        open={Boolean(payingOrder)}
+        onClose={() => setPayingOrder(null)}
+        title="Unlock Laboratory Report"
+      >
+        {payingOrder && (
+          <>
             <div className="modal-body">
               <div style={{ backgroundColor: '#eff6ff', padding: '1rem', borderRadius: '8px', marginBottom: '1rem' }}>
                 <div style={{ fontSize: '0.85rem', color: '#1e40af' }}>Laboratory Order Ref:</div>
@@ -280,14 +295,14 @@ const MyLabReports = () => {
               </div>
 
               <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: '1rem' }}>
-                Pay seamlessly online using the secure hospital gateway to immediately unlock your diagnostic pathology findings and printable report.
+                Complete payment to immediately unlock diagnostic pathology findings and uploaded lab reports.
               </p>
 
               <div style={{ border: '1px solid #cbd5e1', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem' }}>
                 <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.4rem' }}>Payment Method</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', fontWeight: 600 }}>
                   <CreditCard size={18} color="#0284c7" />
-                  <span>Instant Online Payment (Mock Gateway Test Mode)</span>
+                  <span>Instant Online Payment</span>
                 </div>
               </div>
             </div>
@@ -299,9 +314,9 @@ const MyLabReports = () => {
                 {paying ? 'Authorizing Payment...' : `Confirm & Pay $${payingOrder.total_amount || 0}`}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
     </div>
   );
 };
