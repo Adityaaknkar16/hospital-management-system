@@ -8,6 +8,10 @@ const Invoice = require('../models/Invoice');
 const { priceFor } = require('../services/priceListService');
 const { calculateSharesForInvoice } = require('../services/shareCalculator');
 const { logAuditAction } = require('../middleware/audit');
+const {
+  emitRadiologyOrderCreated,
+  emitRadiologyUpdated,
+} = require('../services/diagnosticEventService');
 
 const MODALITIES = {
   xray: 'X-ray',
@@ -144,7 +148,7 @@ exports.getRadiologyOrderById = async (req, res) => {
 
 exports.createRadiologyOrder = async (req, res) => {
   try {
-    const { patient, doctor, exams, exam_name, category, urgent = false, clinical_notes = '', bill = false } = req.body;
+    const { patient, doctor, appointment_id = null, exams, exam_name, category, urgent = false, clinical_notes = '', bill = false } = req.body;
 
     const patientDoc = await Patient.findById(patient);
     if (!patientDoc) return res.status(404).json({ success: false, message: 'Patient not found' });
@@ -165,6 +169,7 @@ exports.createRadiologyOrder = async (req, res) => {
           patient_name: patientDoc.name,
           doctor: doctor || null,
           doctor_name: doctorDoc?.name || '',
+          appointment_id: appointment_id || null,
           urgent: Boolean(urgent),
           clinical_notes,
           date: new Date().toISOString().split('T')[0],
@@ -178,6 +183,7 @@ exports.createRadiologyOrder = async (req, res) => {
         patient_name: patientDoc.name,
         doctor: doctor || null,
         doctor_name: doctorDoc?.name || '',
+        appointment_id: appointment_id || null,
         exam_name,
         modality: category && MODALITIES[category.toLowerCase()] ? category.toLowerCase() : 'xray',
         category: category || 'X-Ray',
@@ -195,6 +201,12 @@ exports.createRadiologyOrder = async (req, res) => {
     if (bill && created.length > 0) {
       invoice = await billOrdersList(patientDoc, created, req.user);
     }
+
+    await emitRadiologyOrderCreated(created, {
+      patientDoc,
+      doctorDoc,
+      actorUserId: req.user?._id,
+    });
 
     await logAuditAction({
       req,
@@ -268,6 +280,7 @@ exports.updateFindings = async (req, res) => {
     }
 
     await order.save();
+    emitRadiologyUpdated(order);
     res.json({ success: true, message: 'Radiology order updated', data: order });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

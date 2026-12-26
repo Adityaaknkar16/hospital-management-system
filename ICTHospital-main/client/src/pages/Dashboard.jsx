@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
+import { openAuthenticatedReportFile } from '../utils/blobFile';
 import {
   Users,
   Calendar,
@@ -13,10 +15,14 @@ import {
   FileText,
   UserPlus,
   AlertTriangle,
+  FlaskConical,
+  Scan,
+  Stethoscope,
 } from 'lucide-react';
 
 const Dashboard = () => {
   const { user } = useAuth();
+  const { socket } = useSocket();
 
   if (user?.group === 'patient') {
     return <Navigate to="/portal" replace />;
@@ -31,41 +37,82 @@ const Dashboard = () => {
   });
   const [recentAppointments, setRecentAppointments] = useState([]);
   const [pharmacyAlerts, setPharmacyAlerts] = useState(null);
+  const [labReport, setLabReport] = useState(null);
+  const [labScope, setLabScope] = useState('auto');
+  const [opdQueue, setOpdQueue] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      try {
-        const today = new Date().toISOString().split('T')[0];
-        const [patientsRes, apptsRes, bedsRes, accountingRes, medAlertRes] = await Promise.all([
-          api.get('/patients?limit=5'),
-          api.get(`/appointments?date=${today}`),
-          api.get('/reports/occupancy'),
-          api.get('/accounting/summary'),
-          api.get('/medicines/alerts').catch(() => null),
-        ]);
+  const fetchDashboardData = useCallback(async () => {
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const [patientsRes, apptsRes, bedsRes, accountingRes, medAlertRes, labReportRes, opdQueueRes] = await Promise.all([
+        api.get('/patients?limit=5').catch(() => null),
+        api.get(`/appointments?date=${today}`).catch(() => null),
+        api.get('/reports/occupancy').catch(() => null),
+        api.get('/accounting/summary').catch(() => null),
+        api.get('/medicines/alerts').catch(() => null),
+        api.get('/reports/lab').catch(() => null),
+        api.get('/opd/queue').catch(() => null),
+      ]);
 
-        setStats({
-          patients: patientsRes.data.pagination?.total || 0,
-          appointments: apptsRes.data.count || 0,
-          bedsOccupied: bedsRes.data.occupiedBeds || 0,
-          totalBeds: bedsRes.data.totalBeds || 0,
-          revenue: accountingRes.data.data?.totalRevenue || 0,
-        });
+      setStats({
+        patients: patientsRes?.data?.pagination?.total || 0,
+        appointments: apptsRes?.data?.count || 0,
+        bedsOccupied: bedsRes?.data?.occupiedBeds || 0,
+        totalBeds: bedsRes?.data?.totalBeds || 0,
+        revenue: accountingRes?.data?.data?.totalRevenue || 0,
+      });
 
-        setRecentAppointments(apptsRes.data.data.slice(0, 5));
-        if (medAlertRes?.data?.success) {
-          setPharmacyAlerts(medAlertRes.data);
-        }
-      } catch (err) {
-        console.error('Error fetching dashboard metrics', err);
-      } finally {
-        setLoading(false);
+      setRecentAppointments((apptsRes?.data?.data || []).slice(0, 5));
+      if (medAlertRes?.data?.success) {
+        setPharmacyAlerts(medAlertRes.data);
       }
-    };
-
-    fetchDashboardData();
+      if (labReportRes?.data?.success) {
+        setLabReport(labReportRes.data);
+      }
+      if (opdQueueRes?.data?.success) {
+        setOpdQueue(opdQueueRes.data.data || []);
+      }
+    } catch (err) {
+      console.error('Error fetching dashboard metrics', err);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onLiveUpdate = () => fetchDashboardData();
+    socket.on('queue:updated', onLiveUpdate);
+    socket.on('queue:called', onLiveUpdate);
+    socket.on('lab:new_order', onLiveUpdate);
+    socket.on('lab:status_changed', onLiveUpdate);
+    socket.on('lab:report_ready', onLiveUpdate);
+    socket.on('radiology:new_order', onLiveUpdate);
+    socket.on('radiology:status_changed', onLiveUpdate);
+    return () => {
+      socket.off('queue:updated', onLiveUpdate);
+      socket.off('queue:called', onLiveUpdate);
+      socket.off('lab:new_order', onLiveUpdate);
+      socket.off('lab:status_changed', onLiveUpdate);
+      socket.off('lab:report_ready', onLiveUpdate);
+      socket.off('radiology:new_order', onLiveUpdate);
+      socket.off('radiology:status_changed', onLiveUpdate);
+    };
+  }, [socket, fetchDashboardData]);
+
+  const effectiveLabOrders = (() => {
+    if (!labReport) return [];
+    const mine = labReport.doctorWorklist || [];
+    const all = labReport.worklist || [];
+    if (labScope === 'mine') return mine;
+    if (labScope === 'all') return all;
+    return mine.length > 0 ? mine : all;
+  })();
 
   return (
     <div>
@@ -215,6 +262,266 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
+
+      {labReport && (
+        <div className="card" style={{ marginTop: '1.25rem' }}>
+          <div className="card-header" style={{ flexWrap: 'wrap', gap: '0.6rem' }}>
+            <div>
+              <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <FlaskConical size={18} color="#0284c7" />
+                <span>Doctor &amp; Hospital Lab Orders</span>
+              </h2>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
+                <span className="badge badge-warning">Pending: {labReport.summary?.pending || 0}</span>
+                <span className="badge badge-info">In Progress: {labReport.summary?.partReported || 0}</span>
+                <span className="badge badge-success">Completed: {labReport.summary?.completed || 0}</span>
+                {(labReport.summary?.radiologyOpen || 0) > 0 && (
+                  <span className="badge badge-primary">Radiology Open: {labReport.summary.radiologyOpen}</span>
+                )}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              {(labReport.doctorWorklist?.length > 0 || user?.group === 'doctor') && (
+                <div style={{ display: 'inline-flex', gap: '0.25rem' }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${labScope !== 'all' && (labScope === 'mine' || (labReport.doctorWorklist?.length || 0) > 0) ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setLabScope('mine')}
+                  >
+                    My Orders ({labReport.doctorWorklist?.length || 0})
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${labScope === 'all' || (labScope === 'auto' && !(labReport.doctorWorklist?.length > 0)) ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setLabScope('all')}
+                  >
+                    All Hospital ({labReport.worklist?.length || 0})
+                  </button>
+                </div>
+              )}
+              <Link to="/laboratory" className="btn btn-secondary btn-sm">
+                <span>Laboratory</span>
+                <ArrowRight size={14} />
+              </Link>
+              <Link to="/radiology" className="btn btn-secondary btn-sm">
+                <span>Radiology</span>
+                <ArrowRight size={14} />
+              </Link>
+            </div>
+          </div>
+
+          <div className="table-responsive">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Order #</th>
+                  <th>Patient</th>
+                  <th>Checked Tests &amp; Results</th>
+                  <th>Doctor / Visit</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {effectiveLabOrders.length > 0 ? (
+                  effectiveLabOrders.slice(0, 10).map((order) => {
+                    const patientId = order.patient?._id || order.patient;
+                    const hasFile = Boolean(order.report_file?.storage_key || order.report_file_url);
+                    return (
+                      <tr key={order._id}>
+                        <td>
+                          <div style={{ fontWeight: 700, color: '#0284c7' }}>{order.order_number}</div>
+                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{order.date}</div>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{order.patient?.name || order.patient_name}</div>
+                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{order.patient?.patient_id}</div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', fontSize: '0.84rem' }}>
+                            {(order.tests || []).slice(0, 3).map((t, idx) => (
+                              <span key={idx}>
+                                • <strong>{t.test_name}</strong>:{' '}
+                                {t.result ? (
+                                  <span style={{ color: '#16a34a', fontWeight: 600 }}>{t.result} {t.unit || ''}</span>
+                                ) : (
+                                  <span style={{ color: '#d97706' }}>{t.status || 'pending'}</span>
+                                )}
+                              </span>
+                            ))}
+                            {(order.tests || []).length > 3 && (
+                              <span style={{ fontSize: '0.75rem', color: '#64748b' }}>+{order.tests.length - 3} more</span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div>{order.doctor?.name || order.doctor_name || '-'}</div>
+                          {order.appointment_id?.token_no && (
+                            <div style={{ fontSize: '0.75rem', color: '#0284c7' }}>
+                              Token #{order.appointment_id.token_no} ({order.appointment_id.status})
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`badge ${
+                            order.status === 'completed' ? 'badge-success' :
+                            order.status === 'part-reported' ? 'badge-info' : 'badge-warning'
+                          }`}>
+                            {order.status}
+                          </span>
+                          <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>
+                            {order.sample_status?.replace('_', ' ') || 'ordered'}
+                          </div>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {hasFile && (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => openAuthenticatedReportFile(`/lab/${order._id}/report-file`, order.report_file?.original_name || `${order.order_number}.pdf`)}
+                              >
+                                Report File
+                              </button>
+                            )}
+                            {order.appointment_id?._id && (
+                              <Link to={`/consultations/visit/${order.appointment_id._id}`} className="btn btn-secondary btn-sm">
+                                Consult
+                              </Link>
+                            )}
+                            {patientId && (
+                              <Link to={`/patients/${patientId}`} className="btn btn-secondary btn-sm">
+                                Record
+                              </Link>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: '1.25rem' }}>
+                      No laboratory orders found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {labReport.radiologyWorklist?.length > 0 && (
+            <div style={{ marginTop: '0.9rem', borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem' }}>
+              <div style={{ fontWeight: 600, fontSize: '0.86rem', color: '#334155', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Scan size={15} color="#7c3aed" />
+                <span>Recent Radiology / Imaging Orders</span>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {labReport.radiologyWorklist.slice(0, 6).map((ro) => (
+                  <Link
+                    key={ro._id}
+                    to="/radiology"
+                    style={{
+                      padding: '0.4rem 0.65rem',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '6px',
+                      fontSize: '0.8rem',
+                      textDecoration: 'none',
+                      color: '#1e293b',
+                      backgroundColor: '#f8fafc',
+                    }}
+                  >
+                    <strong>{ro.order_number}</strong> • {ro.patient?.name || ro.patient_name} — {ro.exam_name}{' '}
+                    <span className={`badge ${ro.status === 'reported' || ro.status === 'completed' ? 'badge-success' : 'badge-info'}`} style={{ marginLeft: '0.25rem' }}>
+                      {ro.status}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {opdQueue && (
+        <div className="card" style={{ marginTop: '1.25rem' }}>
+          <div className="card-header">
+            <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Stethoscope size={18} color="#0284c7" />
+              <span>Live OPD Queue &amp; Ordered Tests ({opdQueue.length})</span>
+            </h2>
+            <Link to="/opd-queue" className="btn btn-primary btn-sm">
+              <span>Manage Queue</span>
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+          {opdQueue.length > 0 ? (
+            <div className="table-responsive">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Token</th>
+                    <th>Patient</th>
+                    <th>Doctor &amp; Room</th>
+                    <th>Tests Checked</th>
+                    <th>Queue Status</th>
+                    <th style={{ textAlign: 'right' }}>Open</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {opdQueue.slice(0, 8).map((q) => (
+                    <tr key={q._id}>
+                      <td style={{ fontWeight: 700, color: '#0284c7' }}>#{q.token_no || '-'}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{q.patient?.name || q.patient_name}</div>
+                        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>{q.patient?.patient_id}</div>
+                      </td>
+                      <td>
+                        <div>{q.doctor?.name || q.doctor_name}</div>
+                        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>{q.doctor?.room_number || '-'}</div>
+                      </td>
+                      <td>
+                        {(q.lab_summary?.orderCount || 0) > 0 || (q.radiology_summary?.orderCount || 0) > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                            {(q.lab_summary?.orderCount || 0) > 0 && (
+                              <span className={`badge ${q.lab_summary.hasReadyReport ? 'badge-success' : 'badge-warning'}`}>
+                                Lab: {q.lab_summary.testNames.slice(0, 2).join(', ')}{q.lab_summary.testNames.length > 2 ? ` +${q.lab_summary.testNames.length - 2}` : ''} ({q.lab_summary.readyCount}/{q.lab_summary.orderCount} ready)
+                              </span>
+                            )}
+                            {(q.radiology_summary?.orderCount || 0) > 0 && (
+                              <span className="badge badge-info">
+                                Rad: {q.radiology_summary.examNames.slice(0, 2).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>None</span>
+                        )}
+                      </td>
+                      <td>
+                        <span className={`badge ${
+                          q.status === 'in consultation' ? 'badge-info' :
+                          q.status === 'awaiting_reports' ? 'badge-primary' :
+                          q.status === 'arrived' ? 'badge-warning' : 'badge-secondary'
+                        }`}>
+                          {q.status === 'awaiting_reports' ? 'Awaiting Reports' : q.status}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <Link to={`/consultations/visit/${q._id}`} className="btn btn-secondary btn-sm">
+                          Consult
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ color: '#64748b', fontSize: '0.88rem' }}>No patients currently waiting in today&apos;s OPD queue.</div>
+          )}
+        </div>
+      )}
 
       {pharmacyAlerts && (
         <div className="card" style={{ marginTop: '1.25rem' }}>

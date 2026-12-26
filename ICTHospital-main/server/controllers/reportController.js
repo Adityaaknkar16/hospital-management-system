@@ -3,6 +3,8 @@ const Bed = require('../models/Bed');
 const Invoice = require('../models/Invoice');
 const PharmacySale = require('../models/PharmacySale');
 const LabOrder = require('../models/LabOrder');
+const Radiology = require('../models/Radiology');
+const Doctor = require('../models/Doctor');
 
 exports.getOccupancyReport = async (req, res) => {
   try {
@@ -99,17 +101,41 @@ exports.getDrugUsageReport = async (req, res) => {
 
 exports.getLabReport = async (req, res) => {
   try {
-    const [pending, partReported, completed] = await Promise.all([
+    const doctorProfile =
+      req.user?.group === 'doctor'
+        ? await Doctor.findOne({ user_id: req.user._id }).select('_id name department').lean()
+        : null;
+
+    const [pending, partReported, completed, radiologyOpen, radiologyReported] = await Promise.all([
       LabOrder.countDocuments({ status: 'pending' }),
       LabOrder.countDocuments({ status: 'part-reported' }),
       LabOrder.countDocuments({ status: 'completed' }),
+      Radiology.countDocuments({ status: { $in: ['ordered', 'scheduled', 'done', 'requested', 'in-progress'] } }),
+      Radiology.countDocuments({ status: { $in: ['reported', 'completed'] } }),
     ]);
 
-    const recentPending = await LabOrder.find({ status: { $ne: 'completed' } })
-      .populate('patient', 'name patient_id phone')
-      .populate('doctor', 'name department')
-      .sort({ createdAt: -1 })
-      .limit(20);
+    const [worklist, doctorWorklist, radiologyWorklist] = await Promise.all([
+      LabOrder.find({})
+        .populate('patient', 'name patient_id phone')
+        .populate('doctor', 'name department room_number')
+        .populate('appointment_id', 'token_no status date')
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .limit(25),
+      doctorProfile
+        ? LabOrder.find({ doctor: doctorProfile._id })
+            .populate('patient', 'name patient_id phone')
+            .populate('doctor', 'name department room_number')
+            .populate('appointment_id', 'token_no status date')
+            .sort({ updatedAt: -1, createdAt: -1 })
+            .limit(25)
+        : Promise.resolve([]),
+      Radiology.find({ status: { $ne: 'cancelled' } })
+        .populate('patient', 'name patient_id phone')
+        .populate('doctor', 'name department')
+        .populate('appointment_id', 'token_no status date')
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .limit(15),
+    ]);
 
     res.json({
       success: true,
@@ -118,8 +144,13 @@ exports.getLabReport = async (req, res) => {
         partReported,
         completed,
         total: pending + partReported + completed,
+        radiologyOpen,
+        radiologyReported,
       },
-      worklist: recentPending,
+      doctor: doctorProfile,
+      worklist,
+      doctorWorklist,
+      radiologyWorklist,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

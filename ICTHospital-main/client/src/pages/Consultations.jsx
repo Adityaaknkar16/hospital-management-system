@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios';
+import { useSocket } from '../context/SocketContext';
+import { openAuthenticatedReportFile } from '../utils/blobFile';
 import {
   Stethoscope,
   Save,
@@ -54,10 +56,70 @@ const Consultations = () => {
   const [loading, setLoading] = useState(true);
 
   // Visit Workbench state
+  const { socket } = useSocket();
   const [visitData, setVisitData] = useState(null);
   const [activeTab, setActiveTab] = useState('clinical');
   const [statusMessage, setStatusMessage] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const refreshVisitOrders = useCallback(async () => {
+    if (!appointmentId) return;
+    try {
+      const res = await api.get(`/consultations/visit/${appointmentId}`);
+      if (res.data?.success) {
+        setVisitData(res.data.data);
+      }
+    } catch (err) {
+      console.error('Error refreshing consultation visit data', err);
+    }
+  }, [appointmentId]);
+
+  useEffect(() => {
+    if (!socket || !appointmentId) return;
+    const onDiagnosticUpdate = () => refreshVisitOrders();
+    socket.on('lab:new_order', onDiagnosticUpdate);
+    socket.on('lab:status_changed', onDiagnosticUpdate);
+    socket.on('lab:report_ready', onDiagnosticUpdate);
+    socket.on('radiology:new_order', onDiagnosticUpdate);
+    socket.on('radiology:status_changed', onDiagnosticUpdate);
+    return () => {
+      socket.off('lab:new_order', onDiagnosticUpdate);
+      socket.off('lab:status_changed', onDiagnosticUpdate);
+      socket.off('lab:report_ready', onDiagnosticUpdate);
+      socket.off('radiology:new_order', onDiagnosticUpdate);
+      socket.off('radiology:status_changed', onDiagnosticUpdate);
+    };
+  }, [socket, appointmentId, refreshVisitOrders]);
+
+  const handleOrderSelectedDiagnostics = async (targetAction = 'awaiting_reports') => {
+    if (!appointmentId) return;
+    if (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0) {
+      setStatusMessage('Please check at least one lab test or radiology exam first.');
+      return;
+    }
+    try {
+      setSaving(true);
+      const res = await api.post(`/consultations/visit/${appointmentId}`, {
+        ...form,
+        action: targetAction,
+      });
+      setForm((prev) => ({
+        ...prev,
+        lab_test_ids: [],
+        radiology_exam_ids: [],
+        radiology_urgent: false,
+      }));
+      await refreshVisitOrders();
+      setStatusMessage(
+        res.data?.message ||
+          'Diagnostic tests ordered and synced to Laboratory, Doctor Dashboard, and OPD Queue.'
+      );
+    } catch (err) {
+      alert(err.response?.data?.message || 'Error ordering diagnostic tests');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const [form, setForm] = useState({
     presenting_complaint: '',
@@ -707,55 +769,141 @@ const Consultations = () => {
 
       {/* Tab 4: One-click Lab & Radiology Orders */}
       {activeTab === 'orders' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
-          <div className="card">
-            <div className="card-header">
-              <h2 className="card-title"><FlaskConical size={16} /> Order Lab Tests on Save</h2>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', padding: '0.9rem 1.15rem', backgroundColor: '#f8fafc' }}>
+            <div style={{ fontSize: '0.88rem', color: '#334155' }}>
+              <strong>Selected to Order:</strong>{' '}
+              <span className="badge badge-info">{form.lab_test_ids.length} Lab</span>{' '}
+              <span className="badge badge-primary">{form.radiology_exam_ids.length} Radiology</span>
+              <span style={{ marginLeft: '0.5rem', color: '#64748b' }}>
+                Orders sync live to Laboratory, Radiology, Doctor Dashboard, and OPD Queue.
+              </span>
             </div>
-            <div style={{ maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-              {(visitData?.labCatalogue || []).map((test) => (
-                <label key={test._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.5rem', border: '1px solid #f1f5f9', borderRadius: '6px' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <input
-                      type="checkbox"
-                      checked={form.lab_test_ids.includes(test._id)}
-                      onChange={() => toggleId('lab_test_ids', test._id)}
-                    />
-                    <span>{test.category}</span>
-                  </span>
-                  <span style={{ fontSize: '0.8rem', color: '#64748b' }}>${test.price}</span>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={saving || (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0)}
+                onClick={() => handleOrderSelectedDiagnostics('awaiting_reports')}
+              >
+                <FlaskConical size={15} />
+                <span>Send Checked Tests &amp; Mark Awaiting Reports</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={saving || (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0)}
+                onClick={() => handleOrderSelectedDiagnostics('save')}
+              >
+                <Save size={15} />
+                <span>Send Tests &amp; Keep In Consultation</span>
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title"><FlaskConical size={16} /> Check Lab Tests to Order</h2>
+              </div>
+              <div style={{ maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                {(visitData?.labCatalogue || []).map((test) => (
+                  <label key={test._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.5rem', border: '1px solid #f1f5f9', borderRadius: '6px' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={form.lab_test_ids.includes(test._id)}
+                        onChange={() => toggleId('lab_test_ids', test._id)}
+                      />
+                      <span>{test.category}</span>
+                    </span>
+                    <span style={{ fontSize: '0.8rem', color: '#64748b' }}>${test.price}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h2 className="card-title"><Scan size={16} /> Check Radiology Exams to Order</h2>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem', color: '#dc2626', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={form.radiology_urgent}
+                    onChange={(e) => setForm({ ...form, radiology_urgent: e.target.checked })}
+                  />
+                  Urgent
                 </label>
-              ))}
+              </div>
+              <div style={{ maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                {(visitData?.radiologyCatalogue || []).map((exam) => (
+                  <label key={exam._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.5rem', border: '1px solid #f1f5f9', borderRadius: '6px' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={form.radiology_exam_ids.includes(exam._id)}
+                        onChange={() => toggleId('radiology_exam_ids', exam._id)}
+                      />
+                      <span>{exam.name}</span>
+                    </span>
+                    <span className="badge badge-info">{exam.modality}</span>
+                  </label>
+                ))}
+              </div>
             </div>
           </div>
 
           <div className="card">
             <div className="card-header">
-              <h2 className="card-title"><Scan size={16} /> Order Radiology Exams on Save</h2>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem', color: '#dc2626', fontWeight: 600 }}>
-                <input
-                  type="checkbox"
-                  checked={form.radiology_urgent}
-                  onChange={(e) => setForm({ ...form, radiology_urgent: e.target.checked })}
-                />
-                Urgent
-              </label>
+              <h2 className="card-title">Ordered Diagnostics on This Visit ({(visitData?.labOrders?.length || 0) + (visitData?.radiologyOrders?.length || 0)})</h2>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <Link to="/laboratory" className="btn btn-secondary btn-sm">Laboratory</Link>
+                <Link to="/opd-queue" className="btn btn-secondary btn-sm">OPD Queue</Link>
+                <Link to="/" className="btn btn-secondary btn-sm">Doctor Dashboard</Link>
+              </div>
             </div>
-            <div style={{ maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-              {(visitData?.radiologyCatalogue || []).map((exam) => (
-                <label key={exam._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.5rem', border: '1px solid #f1f5f9', borderRadius: '6px' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <input
-                      type="checkbox"
-                      checked={form.radiology_exam_ids.includes(exam._id)}
-                      onChange={() => toggleId('radiology_exam_ids', exam._id)}
-                    />
-                    <span>{exam.name}</span>
-                  </span>
-                  <span className="badge badge-info">{exam.modality}</span>
-                </label>
-              ))}
-            </div>
+            {(visitData?.labOrders?.length || 0) === 0 && (visitData?.radiologyOrders?.length || 0) === 0 ? (
+              <p style={{ color: '#64748b', margin: 0, fontSize: '0.88rem' }}>
+                No lab or radiology orders placed yet for this visit.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                {(visitData?.labOrders || []).map((lo) => (
+                  <div key={lo._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem 0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                    <div>
+                      <div style={{ fontWeight: 700, color: '#0284c7' }}>
+                        {lo.order_number} <span className={`badge ${lo.status === 'completed' ? 'badge-success' : 'badge-warning'}`} style={{ marginLeft: '0.4rem' }}>{lo.status}</span>
+                      </div>
+                      <div style={{ fontSize: '0.84rem', color: '#334155', marginTop: '0.15rem' }}>
+                        {(lo.tests || []).map((t) => `${t.test_name}${t.result ? `: ${t.result} ${t.unit || ''}` : ''}`).join(' • ')}
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                        {lo.room_number} | Sample: {lo.sample_status}
+                      </div>
+                    </div>
+                    {lo.report_file?.storage_key || lo.report_file_url ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openAuthenticatedReportFile(`/lab/${lo._id}/report-file`, lo.report_file?.original_name || `${lo.order_number}.pdf`)}
+                      >
+                        Open Report
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+                {(visitData?.radiologyOrders || []).map((ro) => (
+                  <div key={ro._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem 0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                    <div>
+                      <div style={{ fontWeight: 700, color: '#7c3aed' }}>
+                        {ro.order_number} — {ro.exam_name} <span className="badge badge-info" style={{ marginLeft: '0.4rem' }}>{ro.modality}</span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Status: {ro.status}{ro.urgent ? ' • URGENT' : ''}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

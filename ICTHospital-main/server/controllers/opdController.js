@@ -13,7 +13,9 @@ const { computeFreeSlots } = require('../utils/slots');
 const { emitToRoles, emitToPatient, emitToRole, notifyUser } = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
 
-const STAFF_QUEUE_ROLES = ['admin', 'doctor', 'nurse', 'nursing_supervisor', 'receptionist'];
+const LabOrder = require('../models/LabOrder');
+const Radiology = require('../models/Radiology');
+const { STAFF_QUEUE_ROLES } = require('../services/diagnosticEventService');
 
 // Broadcast queue updates strictly to authenticated staff role rooms (never unauthenticated global broadcast)
 const broadcastQueueUpdate = (extraData = {}) => {
@@ -73,7 +75,90 @@ exports.getQueue = async (req, res) => {
       return (a.token_no || 999) - (b.token_no || 999);
     });
 
-    res.json({ success: true, count: queue.length, data: queue });
+    const queueDate = filter.date || new Date().toISOString().split('T')[0];
+    const apptIds = queue.map((q) => q._id);
+    const patientIds = queue.map((q) => q.patient?._id || q.patient).filter(Boolean);
+
+    const [labOrders, radOrders] = queue.length > 0
+      ? await Promise.all([
+          LabOrder.find({
+            $or: [
+              { appointment_id: { $in: apptIds } },
+              { patient: { $in: patientIds }, date: queueDate },
+            ],
+          })
+            .select('order_number patient doctor appointment_id date status sample_status payment_status emergency_override report_file report_file_url room_number slot_time tests priority createdAt')
+            .sort({ createdAt: -1 })
+            .lean(),
+          Radiology.find({
+            $or: [
+              { appointment_id: { $in: apptIds } },
+              { patient: { $in: patientIds }, date: queueDate },
+            ],
+          })
+            .select('order_number patient appointment_id date exam_name modality urgent status createdAt')
+            .sort({ createdAt: -1 })
+            .lean(),
+        ])
+      : [[], []];
+
+    const enrichedQueue = queue.map((q) => {
+      const qIdStr = String(q._id);
+      const qPatientStr = String(q.patient?._id || q.patient || '');
+
+      const matchingLabs = labOrders.filter((o) => {
+        if (o.appointment_id) return String(o.appointment_id) === qIdStr;
+        return String(o.patient?._id || o.patient || '') === qPatientStr;
+      });
+      const matchingRads = radOrders.filter((r) => {
+        if (r.appointment_id) return String(r.appointment_id) === qIdStr;
+        return String(r.patient?._id || r.patient || '') === qPatientStr;
+      });
+
+      const labItems = matchingLabs.map((o) => ({
+        _id: o._id,
+        order_number: o.order_number,
+        status: o.status,
+        sample_status: o.sample_status,
+        payment_status: o.payment_status,
+        has_report_file: Boolean(o.report_file?.storage_key || o.report_file_url),
+        room_number: o.room_number,
+        slot_time: o.slot_time,
+        priority: o.priority,
+        tests: (o.tests || []).map((t) => ({
+          test_name: t.test_name,
+          status: t.status,
+          result: t.result,
+          unit: t.unit,
+        })),
+      }));
+
+      const readyLabs = labItems.filter((o) => o.status === 'completed');
+      const testNames = labItems.flatMap((o) => o.tests.map((t) => t.test_name)).filter(Boolean);
+
+      return {
+        ...q,
+        lab_orders: labItems,
+        radiology_orders: matchingRads,
+        lab_summary: {
+          orderCount: labItems.length,
+          testCount: testNames.length,
+          pendingOrders: labItems.filter((o) => o.status !== 'completed').length,
+          readyCount: readyLabs.length,
+          hasReadyReport: readyLabs.length > 0,
+          testNames,
+          orderNumbers: labItems.map((o) => o.order_number).filter(Boolean),
+        },
+        radiology_summary: {
+          orderCount: matchingRads.length,
+          pendingCount: matchingRads.filter((r) => !['reported', 'completed', 'cancelled'].includes(r.status)).length,
+          reportedCount: matchingRads.filter((r) => ['reported', 'completed'].includes(r.status)).length,
+          examNames: matchingRads.map((r) => r.exam_name).filter(Boolean),
+        },
+      };
+    });
+
+    res.json({ success: true, count: enrichedQueue.length, data: enrichedQueue });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
 import { Scan, Plus, Receipt, Printer, CheckCircle, AlertTriangle, Calendar, XCircle } from 'lucide-react';
 
@@ -14,6 +15,7 @@ const MODALITIES = {
 };
 
 const Radiology = () => {
+  const { socket } = useSocket();
   const [activeTab, setActiveTab] = useState('worklist');
   const [orders, setOrders] = useState([]);
   const [catalogue, setCatalogue] = useState([]);
@@ -80,6 +82,17 @@ const Radiology = () => {
   useEffect(() => {
     fetchAll();
   }, [filters.status, filters.modality]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onRadiologyEvent = () => fetchAll();
+    socket.on('radiology:new_order', onRadiologyEvent);
+    socket.on('radiology:status_changed', onRadiologyEvent);
+    return () => {
+      socket.off('radiology:new_order', onRadiologyEvent);
+      socket.off('radiology:status_changed', onRadiologyEvent);
+    };
+  }, [socket, filters.status, filters.modality]);
 
   const handleOrderSubmit = async (e) => {
     e.preventDefault();

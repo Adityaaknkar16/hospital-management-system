@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
+import { openAuthenticatedReportFile } from '../utils/blobFile';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
 import ModalDialog from '../components/ModalDialog';
@@ -224,10 +225,20 @@ const OpdQueue = () => {
 
     socket.on('queue:updated', handleQueueUpdated);
     socket.on('queue:called', handleQueueCalled);
+    socket.on('lab:new_order', handleQueueUpdated);
+    socket.on('lab:status_changed', handleQueueUpdated);
+    socket.on('lab:report_ready', handleQueueUpdated);
+    socket.on('radiology:new_order', handleQueueUpdated);
+    socket.on('radiology:status_changed', handleQueueUpdated);
 
     return () => {
       socket.off('queue:updated', handleQueueUpdated);
       socket.off('queue:called', handleQueueCalled);
+      socket.off('lab:new_order', handleQueueUpdated);
+      socket.off('lab:status_changed', handleQueueUpdated);
+      socket.off('lab:report_ready', handleQueueUpdated);
+      socket.off('radiology:new_order', handleQueueUpdated);
+      socket.off('radiology:status_changed', handleQueueUpdated);
     };
   }, [socket, soundEnabled]);
 
@@ -851,6 +862,7 @@ const OpdQueue = () => {
                 <th>Doctor & Room</th>
                 <th>Priority</th>
                 <th>Triage Vitals</th>
+                <th>Diagnostic Tests</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -858,7 +870,7 @@ const OpdQueue = () => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     Loading OPD queue...
                   </td>
                 </tr>
@@ -929,6 +941,51 @@ const OpdQueue = () => {
                         </div>
                       ) : (
                         <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>Vitals not recorded</span>
+                      )}
+                    </td>
+                    <td>
+                      {(item.lab_summary?.orderCount || 0) === 0 && (item.radiology_summary?.orderCount || 0) === 0 ? (
+                        <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>None</span>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '220px' }}>
+                          {(item.lab_summary?.orderCount || 0) > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <Link
+                                to="/laboratory"
+                                className={`badge ${item.lab_summary.hasReadyReport ? 'badge-success' : 'badge-warning'}`}
+                                style={{ textDecoration: 'none', width: 'fit-content' }}
+                              >
+                                {item.lab_summary.hasReadyReport
+                                  ? `Lab Ready (${item.lab_summary.readyCount}/${item.lab_summary.orderCount})`
+                                  : `Lab Ordered (${item.lab_summary.testCount})`}
+                              </Link>
+                              <span style={{ fontSize: '0.74rem', color: '#475569' }}>
+                                {item.lab_summary.orderNumbers.join(', ')}: {item.lab_summary.testNames.slice(0, 3).join(', ')}
+                                {item.lab_summary.testNames.length > 3 ? ` +${item.lab_summary.testNames.length - 3}` : ''}
+                              </span>
+                              {(item.lab_orders || []).filter((lo) => lo.has_report_file).slice(0, 1).map((lo) => (
+                                <button
+                                  key={lo._id}
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ fontSize: '0.72rem', padding: '1px 6px', width: 'fit-content' }}
+                                  onClick={() => openAuthenticatedReportFile(`/lab/${lo._id}/report-file`, `${lo.order_number}.pdf`)}
+                                >
+                                  Open Report
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {(item.radiology_summary?.orderCount || 0) > 0 && (
+                            <Link
+                              to="/radiology"
+                              className="badge badge-info"
+                              style={{ textDecoration: 'none', width: 'fit-content' }}
+                            >
+                              Rad ({item.radiology_summary.orderCount}): {item.radiology_summary.examNames.slice(0, 2).join(', ')}
+                            </Link>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td>
@@ -1030,7 +1087,7 @@ const OpdQueue = () => {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     No patients currently waiting in the OPD queue.
                   </td>
                 </tr>

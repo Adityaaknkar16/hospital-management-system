@@ -8,6 +8,11 @@ const LabCategory = require('../models/LabCategory');
 const Radiology = require('../models/Radiology');
 const RadiologyExam = require('../models/RadiologyExam');
 const { logAuditAction } = require('../middleware/audit');
+const {
+  emitQueueUpdated,
+  emitLabOrderCreated,
+  emitRadiologyOrderCreated,
+} = require('../services/diagnosticEventService');
 
 const SYSTEMS = {
   gpe: 'General physical examination',
@@ -130,7 +135,7 @@ exports.getConsultationByVisit = async (req, res) => {
       };
     }
 
-    const [previous, templates, labCatalogue, radiologyCatalogue] = await Promise.all([
+    const [previous, templates, labCatalogue, radiologyCatalogue, labOrders, radiologyOrders] = await Promise.all([
       Consultation.find({ patient: visit.patient._id, appointment: { $ne: visit._id } })
         .populate('doctor', 'name')
         .sort({ date: -1, createdAt: -1 })
@@ -139,6 +144,22 @@ exports.getConsultationByVisit = async (req, res) => {
       ConsultTemplate.find({ $or: [{ doctor: null }, { doctor: visit.doctor._id }] }).sort({ name: 1 }).lean(),
       LabCategory.find().sort({ category: 1 }).lean(),
       RadiologyExam.find({ active: true }).sort({ modality: 1, name: 1 }).lean(),
+      LabOrder.find({
+        $or: [
+          { appointment_id: visit._id },
+          { patient: visit.patient._id, date: visit.date || new Date().toISOString().split('T')[0] },
+        ],
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
+      Radiology.find({
+        $or: [
+          { appointment_id: visit._id },
+          { patient: visit.patient._id, date: visit.date || new Date().toISOString().split('T')[0] },
+        ],
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
     ]);
 
     res.json({
@@ -152,6 +173,8 @@ exports.getConsultationByVisit = async (req, res) => {
         templates,
         labCatalogue,
         radiologyCatalogue,
+        labOrders,
+        radiologyOrders,
         systems: SYSTEMS,
         pastConditions: PAST_CONDITIONS,
         vaccines: VACCINES,
@@ -269,23 +292,36 @@ exports.saveVisitConsultation = async (req, res) => {
     await visit.save();
 
     const extras = [];
+    let createdLabOrder = null;
+    const createdRadiologyOrders = [];
+
     if (Array.isArray(lab_test_ids) && lab_test_ids.length > 0) {
       const cats = await LabCategory.find({ _id: { $in: lab_test_ids } }).lean();
       if (cats.length > 0) {
+        const tests = cats.map((cat) => ({
+          test_name: cat.category,
+          category: cat.category,
+          price: cat.price || 0,
+          reference_range: cat.reference_range || '',
+          status: 'pending',
+        }));
+        const totalAmount = tests.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
         const labOrder = await LabOrder.create({
           patient: visit.patient,
           patient_name: patientDoc?.name || visit.patient_name,
           doctor: visit.doctor,
           doctor_name: doctorDoc?.name || visit.doctor_name,
           appointment_id: visit._id,
-          date: new Date().toISOString().split('T')[0],
-          tests: cats.map((cat) => ({
-            test_name: cat.category,
-            category: cat.category,
-            price: cat.price || 0,
-            reference_range: cat.reference_range || '',
-            status: 'pending',
-          })),
+          admission_id: visit.admission_id || null,
+          date: visit.date || new Date().toISOString().split('T')[0],
+          total_amount: totalAmount,
+          tests,
+        });
+        createdLabOrder = labOrder;
+        await emitLabOrderCreated(labOrder, {
+          patientDoc,
+          doctorDoc,
+          actorUserId: req.user?._id,
         });
         extras.push(`Lab order ${labOrder.order_number} raised`);
       }
@@ -294,7 +330,7 @@ exports.saveVisitConsultation = async (req, res) => {
     if (Array.isArray(radiology_exam_ids) && radiology_exam_ids.length > 0) {
       const exams = await RadiologyExam.find({ _id: { $in: radiology_exam_ids } }).lean();
       for (const ex of exams) {
-        await Radiology.create({
+        const radOrder = await Radiology.create({
           exam: ex._id,
           exam_name: ex.name,
           modality: ex.modality,
@@ -304,12 +340,29 @@ exports.saveVisitConsultation = async (req, res) => {
           doctor: visit.doctor,
           doctor_name: doctorDoc?.name || visit.doctor_name,
           appointment_id: visit._id,
+          date: visit.date || new Date().toISOString().split('T')[0],
           urgent: Boolean(radiology_urgent),
           clinical_notes: provisional_diagnosis || '',
           status: 'ordered',
         });
+        createdRadiologyOrders.push(radOrder);
       }
-      if (exams.length > 0) extras.push(`${exams.length} radiology exam(s) ordered`);
+      if (createdRadiologyOrders.length > 0) {
+        await emitRadiologyOrderCreated(createdRadiologyOrders, {
+          patientDoc,
+          doctorDoc,
+          actorUserId: req.user?._id,
+        });
+        extras.push(`${createdRadiologyOrders.length} radiology exam(s) ordered`);
+      }
+    }
+
+    if (!createdLabOrder && createdRadiologyOrders.length === 0) {
+      emitQueueUpdated({
+        source: 'consultation_saved',
+        appointment_id: visit._id,
+        status: visit.status,
+      });
     }
 
     if (template_name && String(template_name).trim()) {
@@ -342,6 +395,9 @@ exports.saveVisitConsultation = async (req, res) => {
       success: true,
       message: `${action === 'complete' ? 'Consultation completed' : 'Consultation saved'}${extras.length ? `. ${extras.join('. ')}` : ''}`,
       data: c,
+      visitStatus: visit.status,
+      labOrder: createdLabOrder,
+      radiologyOrders: createdRadiologyOrders,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

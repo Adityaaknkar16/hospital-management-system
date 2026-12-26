@@ -6,42 +6,11 @@ const User = require('../models/User');
 const socketService = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
 const { saveLabReportFile, readLabReportFile } = require('../utils/fileStorage');
-
-const notifyReportReady = async (order) => {
-  const patientId = order.patient?._id || order.patient;
-  const doctorId = order.doctor?._id || order.doctor;
-
-  socketService.emitToPatient(patientId, 'lab:report_ready', {
-    orderId: order._id,
-    order_number: order.order_number,
-    payment_status: order.payment_status,
-    has_report_file: Boolean(order.report_file?.storage_key || order.report_file_url),
-  });
-
-  const patientUser = await User.findOne({ patient_id: patientId });
-  if (patientUser) {
-    await socketService.notifyUser({
-      userId: patientUser._id,
-      title: `Report Ready: ${order.order_number}`,
-      message: 'Your laboratory test results and report are ready in your portal.',
-      type: 'clinical',
-      link: '/portal/lab-reports',
-    });
-  }
-
-  if (doctorId) {
-    const doctorDoc = await Doctor.findById(doctorId).select('user_id name').lean();
-    if (doctorDoc?.user_id) {
-      await socketService.notifyUser({
-        userId: doctorDoc.user_id,
-        title: `Lab Report Ready: ${order.order_number}`,
-        message: `Diagnostic report for ${order.patient_name || 'patient'} is ready to review in the patient record.`,
-        type: 'clinical',
-        link: `/patients/${patientId}`,
-      });
-    }
-  }
-};
+const {
+  emitLabOrderCreated,
+  emitLabStatusChanged,
+  emitLabReportReady,
+} = require('../services/diagnosticEventService');
 
 exports.getLabOrders = async (req, res) => {
   try {
@@ -123,37 +92,11 @@ exports.createLabOrder = async (req, res) => {
       payment_status: 'unpaid',
     });
 
-    // Real-time broadcasts
-    // 1. Alert Lab Technicians
-    socketService.emitToRole('laboratorist', 'lab:new_order', {
-      orderId: order._id,
-      order_number: order.order_number,
-      patient_name: patientDoc.name,
-      testCount: order.tests.length,
-      priority: order.priority,
+    await emitLabOrderCreated(order, {
+      patientDoc,
+      doctorDoc,
+      actorUserId: req.user?._id,
     });
-
-    // 2. Alert Patient App
-    socketService.emitToPatient(patientDoc._id, 'lab:order_placed', {
-      orderId: order._id,
-      order_number: order.order_number,
-      tests: order.tests.map((t) => t.test_name),
-      room_number: order.room_number,
-      slot_time: order.slot_time,
-      total_amount: order.total_amount,
-    });
-
-    // 3. In-app notification
-    const patientUser = await User.findOne({ patient_id: patientDoc._id });
-    if (patientUser) {
-      await socketService.notifyUser({
-        userId: patientUser._id,
-        title: `Lab Investigation Ordered: ${order.order_number}`,
-        message: `Dr. ${doctorDoc.name} ordered ${order.tests.length} tests. Please report to ${order.room_number}.`,
-        type: 'info',
-        link: '/portal/lab-reports',
-      });
-    }
 
     await logAuditAction({
       userId: req.user?._id,
@@ -192,16 +135,7 @@ exports.updateSampleStatus = async (req, res) => {
 
     await order.save();
 
-    // Broadcast status update
-    socketService.emitToPatient(order.patient._id, 'lab:status_changed', {
-      order_number: order.order_number,
-      sample_status,
-      timestamp: new Date(),
-    });
-    socketService.emitToRole('doctor', 'lab:status_changed', {
-      order_number: order.order_number,
-      sample_status,
-    });
+    emitLabStatusChanged(order, sample_status);
 
     await logAuditAction({
       userId: req.user?._id,
@@ -252,9 +186,11 @@ exports.saveResults = async (req, res) => {
 
     await order.save();
 
-    // If report is completed, notify patient and ordering doctor
+    // If report is completed, notify patient, laboratory, queue, and ordering doctor
     if (order.status === 'completed') {
-      await notifyReportReady(order);
+      await emitLabReportReady(order);
+    } else {
+      emitLabStatusChanged(order, order.sample_status);
     }
 
     await logAuditAction({
@@ -311,7 +247,9 @@ exports.uploadReportFile = async (req, res) => {
     await order.save();
 
     if (markReady) {
-      await notifyReportReady(order);
+      await emitLabReportReady(order);
+    } else {
+      emitLabStatusChanged(order, order.sample_status);
     }
 
     await logAuditAction({
