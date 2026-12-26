@@ -24,6 +24,9 @@ const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
+const PROJECT_VERCEL_ORIGIN = /^https:\/\/hospital-management-system(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+const ANY_VERCEL_ORIGIN = /^https:\/\/[a-z0-9-]+\.vercel\.app$/i;
+
 const corsOptions = {
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
@@ -31,15 +34,18 @@ const corsOptions = {
     if (allowedOrigins.includes('*') || allowedOrigins.includes(cleanOrigin)) {
       return callback(null, true);
     }
-    if (
-      process.env.ALLOW_VERCEL_PREVIEWS === 'true' &&
-      /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(cleanOrigin)
-    ) {
+    if (PROJECT_VERCEL_ORIGIN.test(cleanOrigin)) {
       return callback(null, true);
     }
-    return callback(new Error(`CORS origin not allowed: ${origin}`), false);
+    if (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && ANY_VERCEL_ORIGIN.test(cleanOrigin)) {
+      return callback(null, true);
+    }
+    return callback(null, false);
   },
   credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'Accept', 'Origin', 'X-Requested-With'],
+  optionsSuccessStatus: 204,
 };
 
 // Initialize Socket.IO Real-time Engine
@@ -47,6 +53,7 @@ const io = initSocket(httpServer, corsOptions);
 app.set('io', io);
 
 app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 if (process.env.NODE_ENV !== 'test') {
