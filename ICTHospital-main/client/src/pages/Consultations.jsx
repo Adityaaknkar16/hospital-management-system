@@ -14,6 +14,8 @@ import {
   Bookmark,
   Trash2,
   Clock,
+  Pill,
+  Plus,
 } from 'lucide-react';
 
 const DEFAULT_SYSTEMS = {
@@ -58,6 +60,8 @@ const Consultations = () => {
   // Visit Workbench state
   const { socket } = useSocket();
   const [visitData, setVisitData] = useState(null);
+  const [assignableStaff, setAssignableStaff] = useState({ laboratory: [], radiology: [], pharmacy: [] });
+  const [catalogueMedicines, setCatalogueMedicines] = useState([]);
   const [activeTab, setActiveTab] = useState('clinical');
   const [statusMessage, setStatusMessage] = useState('');
   const [saving, setSaving] = useState(false);
@@ -82,40 +86,51 @@ const Consultations = () => {
     socket.on('lab:report_ready', onDiagnosticUpdate);
     socket.on('radiology:new_order', onDiagnosticUpdate);
     socket.on('radiology:status_changed', onDiagnosticUpdate);
+    socket.on('prescription:new', onDiagnosticUpdate);
+    socket.on('prescription:dispensed', onDiagnosticUpdate);
     return () => {
       socket.off('lab:new_order', onDiagnosticUpdate);
       socket.off('lab:status_changed', onDiagnosticUpdate);
       socket.off('lab:report_ready', onDiagnosticUpdate);
       socket.off('radiology:new_order', onDiagnosticUpdate);
       socket.off('radiology:status_changed', onDiagnosticUpdate);
+      socket.off('prescription:new', onDiagnosticUpdate);
+      socket.off('prescription:dispensed', onDiagnosticUpdate);
     };
   }, [socket, appointmentId, refreshVisitOrders]);
 
   const handleOrderSelectedDiagnostics = async (targetAction = 'awaiting_reports') => {
     if (!appointmentId) return;
-    if (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0) {
-      setStatusMessage('Please check at least one lab test or radiology exam first.');
+    const validPharmCount = (form.pharmacy_items || []).filter((it) => String(it.medicine_name || '').trim()).length;
+    if (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0 && validPharmCount === 0) {
+      setStatusMessage('Please select at least one Lab test, Radiology exam, or Pharmacy medication first.');
       return;
     }
     try {
       setSaving(true);
       const res = await api.post(`/consultations/visit/${appointmentId}`, {
         ...form,
+        pharmacy_items: (form.pharmacy_items || []).filter((it) => String(it.medicine_name || '').trim()),
         action: targetAction,
       });
       setForm((prev) => ({
         ...prev,
         lab_test_ids: [],
+        lab_assigned_to: '',
         radiology_exam_ids: [],
+        radiology_assigned_to: '',
         radiology_urgent: false,
+        pharmacy_assigned_to: '',
+        pharmacy_items: [],
+        pharmacy_advice: '',
       }));
       await refreshVisitOrders();
       setStatusMessage(
         res.data?.message ||
-          'Diagnostic tests ordered and synced to Laboratory, Doctor Dashboard, and OPD Queue.'
+          'Referrals sent live to appointed Department Staff, OPD Queue, and Dashboard.'
       );
     } catch (err) {
-      alert(err.response?.data?.message || 'Error ordering diagnostic tests');
+      alert(err.response?.data?.message || 'Error ordering referrals');
     } finally {
       setSaving(false);
     }
@@ -138,8 +153,13 @@ const Consultations = () => {
     immunizations: {},
     vitals: { b_p: '', pulse: '', temprature: '', weight: '' },
     lab_test_ids: [],
+    lab_assigned_to: '',
     radiology_exam_ids: [],
+    radiology_assigned_to: '',
     radiology_urgent: false,
+    pharmacy_assigned_to: '',
+    pharmacy_items: [],
+    pharmacy_advice: '',
     template_name: '',
   });
 
@@ -166,9 +186,15 @@ const Consultations = () => {
   const fetchVisit = async (id) => {
     try {
       setLoading(true);
-      const res = await api.get(`/consultations/visit/${id}`);
+      const [res, staffRes, medRes] = await Promise.all([
+        api.get(`/consultations/visit/${id}`),
+        api.get('/staff/department-assignable').catch(() => null),
+        api.get('/medicines').catch(() => null),
+      ]);
       const d = res.data.data;
       setVisitData(d);
+      if (staffRes?.data?.data) setAssignableStaff(staffRes.data.data);
+      if (medRes?.data?.data) setCatalogueMedicines(medRes.data.data);
       const c = d.consultation || {};
       setForm({
         presenting_complaint: c.presenting_complaint || c.chief_complaint || '',
@@ -196,8 +222,13 @@ const Consultations = () => {
           weight: d.visit?.weight || '',
         },
         lab_test_ids: [],
+        lab_assigned_to: '',
         radiology_exam_ids: [],
+        radiology_assigned_to: '',
         radiology_urgent: false,
+        pharmacy_assigned_to: '',
+        pharmacy_items: [],
+        pharmacy_advice: '',
         template_name: '',
       });
     } catch (err) {
@@ -516,7 +547,7 @@ const Consultations = () => {
           { id: 'clinical', label: 'Vitals, History & Plan' },
           { id: 'exam', label: 'Examination by System' },
           { id: 'specialty', label: 'Gynae, Dental, Eye & Vaccines' },
-          { id: 'orders', label: 'Order Lab & Radiology' },
+          { id: 'orders', label: 'Referrals (Lab / Radiology / Pharmacy)' },
           { id: 'previous', label: `Prior Visits (${visitData?.previous?.length || 0})` },
         ].map((t) => (
           <button
@@ -767,36 +798,37 @@ const Consultations = () => {
         </div>
       )}
 
-      {/* Tab 4: One-click Lab & Radiology Orders */}
+      {/* Tab 4: One-click Lab, Radiology & Pharmacy Referrals */}
       {activeTab === 'orders' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', padding: '0.9rem 1.15rem', backgroundColor: '#f8fafc' }}>
             <div style={{ fontSize: '0.88rem', color: '#334155' }}>
-              <strong>Selected to Order:</strong>{' '}
+              <strong>Selected Referrals:</strong>{' '}
               <span className="badge badge-info">{form.lab_test_ids.length} Lab</span>{' '}
-              <span className="badge badge-primary">{form.radiology_exam_ids.length} Radiology</span>
+              <span className="badge badge-primary">{form.radiology_exam_ids.length} Radiology</span>{' '}
+              <span className="badge badge-success">{(form.pharmacy_items || []).filter((it) => String(it.medicine_name || '').trim()).length} Pharmacy Rx</span>
               <span style={{ marginLeft: '0.5rem', color: '#64748b' }}>
-                Orders sync live to Laboratory, Radiology, Doctor Dashboard, and OPD Queue.
+                Alerts the appointed person, updates notifications on Dashboard, &amp; syncs Queue live.
               </span>
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={saving || (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0)}
+                disabled={saving || (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0 && (form.pharmacy_items || []).filter((it) => String(it.medicine_name || '').trim()).length === 0)}
                 onClick={() => handleOrderSelectedDiagnostics('awaiting_reports')}
               >
                 <FlaskConical size={15} />
-                <span>Send Checked Tests &amp; Mark Awaiting Reports</span>
+                <span>Send Referrals &amp; Mark Awaiting Reports</span>
               </button>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                disabled={saving || (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0)}
+                disabled={saving || (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0 && (form.pharmacy_items || []).filter((it) => String(it.medicine_name || '').trim()).length === 0)}
                 onClick={() => handleOrderSelectedDiagnostics('save')}
               >
                 <Save size={15} />
-                <span>Send Tests &amp; Keep In Consultation</span>
+                <span>Send Referrals &amp; Keep In Consultation</span>
               </button>
             </div>
           </div>
@@ -804,9 +836,23 @@ const Consultations = () => {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
             <div className="card">
               <div className="card-header">
-                <h2 className="card-title"><FlaskConical size={16} /> Check Lab Tests to Order</h2>
+                <h2 className="card-title"><FlaskConical size={16} /> Refer to Laboratory</h2>
               </div>
-              <div style={{ maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              <div className="form-group" style={{ marginBottom: '0.65rem' }}>
+                <label className="form-label" htmlFor="c-lab-assignee" style={{ fontSize: '0.78rem' }}>Appointed Lab Technician (Optional)</label>
+                <select
+                  id="c-lab-assignee"
+                  className="form-control"
+                  value={form.lab_assigned_to}
+                  onChange={(e) => setForm({ ...form, lab_assigned_to: e.target.value })}
+                >
+                  <option value="">-- Notify All Active Lab Technicians --</option>
+                  {(assignableStaff.laboratory || []).map((s) => (
+                    <option key={s._id} value={s._id}>{s.name} ({s.role})</option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ maxHeight: '280px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                 {(visitData?.labCatalogue || []).map((test) => (
                   <label key={test._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.5rem', border: '1px solid #f1f5f9', borderRadius: '6px' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -825,7 +871,7 @@ const Consultations = () => {
 
             <div className="card">
               <div className="card-header">
-                <h2 className="card-title"><Scan size={16} /> Check Radiology Exams to Order</h2>
+                <h2 className="card-title"><Scan size={16} /> Refer to Radiology</h2>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem', color: '#dc2626', fontWeight: 600 }}>
                   <input
                     type="checkbox"
@@ -835,7 +881,21 @@ const Consultations = () => {
                   Urgent
                 </label>
               </div>
-              <div style={{ maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              <div className="form-group" style={{ marginBottom: '0.65rem' }}>
+                <label className="form-label" htmlFor="c-rad-assignee" style={{ fontSize: '0.78rem' }}>Appointed Radiology Staff (Optional)</label>
+                <select
+                  id="c-rad-assignee"
+                  className="form-control"
+                  value={form.radiology_assigned_to}
+                  onChange={(e) => setForm({ ...form, radiology_assigned_to: e.target.value })}
+                >
+                  <option value="">-- Notify All Active Radiology Staff --</option>
+                  {(assignableStaff.radiology || []).map((s) => (
+                    <option key={s._id} value={s._id}>{s.name} ({s.role})</option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ maxHeight: '280px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                 {(visitData?.radiologyCatalogue || []).map((exam) => (
                   <label key={exam._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.5rem', border: '1px solid #f1f5f9', borderRadius: '6px' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -853,18 +913,157 @@ const Consultations = () => {
             </div>
           </div>
 
+          {/* Pharmacy Referral Section */}
           <div className="card">
             <div className="card-header">
-              <h2 className="card-title">Ordered Diagnostics on This Visit ({(visitData?.labOrders?.length || 0) + (visitData?.radiologyOrders?.length || 0)})</h2>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <Link to="/laboratory" className="btn btn-secondary btn-sm">Laboratory</Link>
-                <Link to="/opd-queue" className="btn btn-secondary btn-sm">OPD Queue</Link>
-                <Link to="/" className="btn btn-secondary btn-sm">Doctor Dashboard</Link>
+              <h2 className="card-title"><Pill size={16} /> Refer to Pharmacy (Medications &amp; Rx)</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    pharmacy_items: [
+                      ...(prev.pharmacy_items || []),
+                      { medicine: '', medicine_name: '', strength: '500mg', dose: '1 tablet', frequency: '1-0-1', food_relation: 'after', duration_days: 5, instructions: '' },
+                    ],
+                  }))
+                }
+              >
+                <Plus size={14} /> Add Medicine
+              </button>
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label" htmlFor="c-pharm-assignee">Appointed Pharmacist (Optional)</label>
+                <select
+                  id="c-pharm-assignee"
+                  className="form-control"
+                  value={form.pharmacy_assigned_to}
+                  onChange={(e) => setForm({ ...form, pharmacy_assigned_to: e.target.value })}
+                >
+                  <option value="">-- Notify All Active Pharmacists --</option>
+                  {(assignableStaff.pharmacy || []).map((s) => (
+                    <option key={s._id} value={s._id}>{s.name} ({s.role})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="c-pharm-advice">Dispensing Notes / Advice to Pharmacist</label>
+                <input
+                  id="c-pharm-advice"
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. Counsel patient on after-meal dosing..."
+                  value={form.pharmacy_advice}
+                  onChange={(e) => setForm({ ...form, pharmacy_advice: e.target.value })}
+                />
               </div>
             </div>
-            {(visitData?.labOrders?.length || 0) === 0 && (visitData?.radiologyOrders?.length || 0) === 0 ? (
+            {(form.pharmacy_items || []).length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {form.pharmacy_items.map((item, idx) => (
+                  <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 70px auto', gap: '0.45rem', alignItems: 'center' }}>
+                    <select
+                      className="form-control"
+                      aria-label={`Medicine row ${idx + 1}`}
+                      value={item.medicine}
+                      onChange={(e) => {
+                        const med = catalogueMedicines.find((m) => m._id === e.target.value);
+                        const next = [...form.pharmacy_items];
+                        next[idx] = { ...next[idx], medicine: e.target.value, medicine_name: med ? med.name : next[idx].medicine_name };
+                        setForm({ ...form, pharmacy_items: next });
+                      }}
+                    >
+                      <option value="">-- Select Stock Medicine --</option>
+                      {catalogueMedicines.map((m) => (
+                        <option key={m._id} value={m._id}>{m.name} (Stock: {m.quantity})</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="Dose (1 tab)"
+                      value={item.dose}
+                      onChange={(e) => {
+                        const next = [...form.pharmacy_items];
+                        next[idx] = { ...next[idx], dose: e.target.value };
+                        setForm({ ...form, pharmacy_items: next });
+                      }}
+                    />
+                    <select
+                      className="form-control"
+                      value={item.frequency}
+                      onChange={(e) => {
+                        const next = [...form.pharmacy_items];
+                        next[idx] = { ...next[idx], frequency: e.target.value };
+                        setForm({ ...form, pharmacy_items: next });
+                      }}
+                    >
+                      <option value="1-0-1">1-0-1</option>
+                      <option value="1-1-1">1-1-1</option>
+                      <option value="1-0-0">1-0-0</option>
+                      <option value="0-0-1">0-0-1</option>
+                      <option value="SOS">SOS</option>
+                    </select>
+                    <select
+                      className="form-control"
+                      value={item.food_relation}
+                      onChange={(e) => {
+                        const next = [...form.pharmacy_items];
+                        next[idx] = { ...next[idx], food_relation: e.target.value };
+                        setForm({ ...form, pharmacy_items: next });
+                      }}
+                    >
+                      <option value="after">After meals</option>
+                      <option value="before">Before meals</option>
+                      <option value="with">With meals</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="1"
+                      className="form-control"
+                      value={item.duration_days}
+                      onChange={(e) => {
+                        const next = [...form.pharmacy_items];
+                        next[idx] = { ...next[idx], duration_days: Number(e.target.value) || 1 };
+                        setForm({ ...form, pharmacy_items: next });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-outline-danger btn-sm"
+                      aria-label="Remove medication row"
+                      onClick={() => setForm({ ...form, pharmacy_items: form.pharmacy_items.filter((_, i) => i !== idx) })}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.84rem', color: '#64748b' }}>
+                Click &ldquo;Add Medicine&rdquo; to refer the patient directly to Pharmacy with a digital prescription.
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">
+                Department Referrals Placed on This Visit ({(visitData?.labOrders?.length || 0) + (visitData?.radiologyOrders?.length || 0) + (visitData?.prescriptions?.length || 0)})
+              </h2>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <Link to="/laboratory" className="btn btn-secondary btn-sm">Laboratory</Link>
+                <Link to="/radiology" className="btn btn-secondary btn-sm">Radiology</Link>
+                <Link to="/pharmacy" className="btn btn-secondary btn-sm">Pharmacy</Link>
+                <Link to="/opd-queue" className="btn btn-secondary btn-sm">OPD Queue</Link>
+                <Link to="/" className="btn btn-secondary btn-sm">Dashboard</Link>
+              </div>
+            </div>
+            {(visitData?.labOrders?.length || 0) === 0 && (visitData?.radiologyOrders?.length || 0) === 0 && (visitData?.prescriptions?.length || 0) === 0 ? (
               <p style={{ color: '#64748b', margin: 0, fontSize: '0.88rem' }}>
-                No lab or radiology orders placed yet for this visit.
+                No lab, radiology, or pharmacy referrals placed yet for this visit.
               </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
@@ -872,7 +1071,8 @@ const Consultations = () => {
                   <div key={lo._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem 0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                     <div>
                       <div style={{ fontWeight: 700, color: '#0284c7' }}>
-                        {lo.order_number} <span className={`badge ${lo.status === 'completed' ? 'badge-success' : 'badge-warning'}`} style={{ marginLeft: '0.4rem' }}>{lo.status}</span>
+                        Lab {lo.order_number} <span className={`badge ${lo.status === 'completed' ? 'badge-success' : 'badge-warning'}`} style={{ marginLeft: '0.4rem' }}>{lo.status}</span>
+                        {lo.assigned_to_name && <span className="badge badge-info" style={{ marginLeft: '0.35rem' }}>Assigned: {lo.assigned_to_name}</span>}
                       </div>
                       <div style={{ fontSize: '0.84rem', color: '#334155', marginTop: '0.15rem' }}>
                         {(lo.tests || []).map((t) => `${t.test_name}${t.result ? `: ${t.result} ${t.unit || ''}` : ''}`).join(' • ')}
@@ -896,9 +1096,23 @@ const Consultations = () => {
                   <div key={ro._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem 0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                     <div>
                       <div style={{ fontWeight: 700, color: '#7c3aed' }}>
-                        {ro.order_number} — {ro.exam_name} <span className="badge badge-info" style={{ marginLeft: '0.4rem' }}>{ro.modality}</span>
+                        Radiology {ro.order_number} — {ro.exam_name} <span className="badge badge-info" style={{ marginLeft: '0.4rem' }}>{ro.modality}</span>
+                        {ro.assigned_to_name && <span className="badge badge-primary" style={{ marginLeft: '0.35rem' }}>Assigned: {ro.assigned_to_name}</span>}
                       </div>
                       <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Status: {ro.status}{ro.urgent ? ' • URGENT' : ''}</div>
+                    </div>
+                  </div>
+                ))}
+                {(visitData?.prescriptions || []).map((rx) => (
+                  <div key={rx._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', padding: '0.65rem 0.85rem', border: '1px solid #dcfce7', backgroundColor: '#f0fdf4', borderRadius: '8px' }}>
+                    <div>
+                      <div style={{ fontWeight: 700, color: '#15803d' }}>
+                        Pharmacy {rx.rx_number || rx._id.slice(-6)} <span className={`badge ${rx.dispense_status === 'dispensed' ? 'badge-success' : 'badge-warning'}`} style={{ marginLeft: '0.4rem' }}>{rx.dispense_status}</span>
+                        {rx.assigned_to_name && <span className="badge badge-info" style={{ marginLeft: '0.35rem' }}>Assigned: {rx.assigned_to_name}</span>}
+                      </div>
+                      <div style={{ fontSize: '0.84rem', color: '#334155', marginTop: '0.15rem' }}>
+                        {(rx.items || []).map((it) => `${it.medicine_name || it.name} (${it.frequency || '1-0-1'}, ${it.duration_days || it.days}d)`).join(' • ')}
+                      </div>
                     </div>
                   </div>
                 ))}

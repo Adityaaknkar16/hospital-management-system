@@ -54,6 +54,7 @@ describe('ANE Hospital Phase 2 — Prescriptions, Lab Uploads & Pharmacy', () =>
   const stubAuth = (userObj, notifyTarget = null) => {
     jest.spyOn(User, 'findById').mockImplementation(() => makeQuery(userObj));
     jest.spyOn(User, 'findOne').mockImplementation(() => makeQuery(notifyTarget || userObj));
+    jest.spyOn(User, 'find').mockImplementation(() => makeQuery([]));
     jest.spyOn(RolePermission, 'findOne').mockImplementation(() => makeQuery(null));
     jest.spyOn(AuditLog, 'create').mockResolvedValue({});
     jest.spyOn(Notification, 'create').mockImplementation(async (doc) => ({ _id: new mongoose.Types.ObjectId(), ...doc }));

@@ -9,6 +9,8 @@ const radiologySchema = new mongoose.Schema(
     patient_name: { type: String, default: '' },
     doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor', default: null },
     doctor_name: { type: String, default: '' },
+    assigned_to: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    assigned_to_name: { type: String, default: '' },
     appointment_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Appointment', default: null },
     exam_name: { type: String, required: true },
     modality: {

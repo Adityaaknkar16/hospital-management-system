@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import api from '../api/axios';
 import NotificationBell from './NotificationBell';
 import {
@@ -32,10 +33,13 @@ import {
   Barcode,
   History,
   Send,
+  Bell,
+  X,
 } from 'lucide-react';
 
 const Layout = () => {
   const { user, logout, hasPermission } = useAuth();
+  const { toastAlerts, dismissToast, markAsRead } = useSocket();
   const navigate = useNavigate();
   const isPatient = user?.group === 'patient';
   const [quickSearch, setQuickSearch] = useState('');
@@ -244,6 +248,75 @@ const Layout = () => {
         </header>
 
         <main id="main-content" tabIndex={-1} className="page-content">
+          {toastAlerts.length > 0 && (
+            <div
+              role="region"
+              aria-label="Live Referral Alerts"
+              className="no-print"
+              style={{
+                position: 'fixed',
+                bottom: '1.25rem',
+                right: '1.25rem',
+                zIndex: 1200,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.6rem',
+                maxWidth: '370px',
+                width: '90vw',
+              }}
+            >
+              {toastAlerts.map((t) => {
+                const isAppointed = Boolean(t.metadata?.appointed);
+                return (
+                  <div
+                    key={t.toastKey}
+                    role="alert"
+                    style={{
+                      backgroundColor: '#ffffff',
+                      border: `1px solid ${isAppointed ? '#0284c7' : '#cbd5e1'}`,
+                      borderLeft: `4px solid ${isAppointed ? '#0284c7' : '#16a34a'}`,
+                      borderRadius: '10px',
+                      padding: '0.8rem 0.95rem',
+                      boxShadow: '0 12px 28px -8px rgba(15, 23, 42, 0.22)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.86rem', color: '#0f172a' }}>
+                        <Bell size={15} color={isAppointed ? '#0284c7' : '#16a34a'} />
+                        <span>{t.title}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => dismissToast(t.toastKey)}
+                        aria-label="Dismiss alert"
+                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b', padding: 0 }}
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                    <p style={{ margin: '0.35rem 0 0.55rem', fontSize: '0.8rem', color: '#334155', lineHeight: 1.4 }}>
+                      {t.message}
+                    </p>
+                    <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                      {t.link && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => {
+                            if (t._id && !t.read) markAsRead(t._id);
+                            dismissToast(t.toastKey);
+                            navigate(t.link);
+                          }}
+                        >
+                          Open Department
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

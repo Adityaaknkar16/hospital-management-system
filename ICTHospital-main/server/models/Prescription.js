@@ -72,6 +72,8 @@ const prescriptionSchema = new mongoose.Schema(
     patient_name: { type: String, default: '' },
     doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor', required: true },
     doctor_name: { type: String, default: '' },
+    assigned_to: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    assigned_to_name: { type: String, default: '' },
     appointment_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Appointment', default: null },
     admission_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Admission', default: null, index: true },
     date: { type: String, default: () => new Date().toISOString().split('T')[0] },

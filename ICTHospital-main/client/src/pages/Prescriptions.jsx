@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
 import {
   Plus,
@@ -35,10 +37,13 @@ const FOOD_LABELS = {
 };
 
 const Prescriptions = () => {
+  const { user } = useAuth();
+  const { socket } = useSocket();
   const [prescriptions, setPrescriptions] = useState([]);
   const [patients, setPatients] = useState([]);
   const [doctors, setDoctors] = useState([]);
   const [medicines, setMedicines] = useState([]);
+  const [pharmacists, setPharmacists] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -63,6 +68,7 @@ const Prescriptions = () => {
   const [formData, setFormData] = useState({
     patient: '',
     doctor: '',
+    assigned_to: '',
     symptom: '',
     diagnosis: '',
     advice: '',
@@ -91,14 +97,18 @@ const Prescriptions = () => {
 
   const fetchOptions = async () => {
     try {
-      const [pRes, dRes, mRes] = await Promise.all([
+      const [pRes, dRes, mRes, staffRes] = await Promise.all([
         api.get('/patients?limit=100'),
         api.get('/doctors'),
         api.get('/medicines'),
+        api.get('/staff/department-assignable').catch(() => null),
       ]);
       setPatients(pRes.data.data || []);
       setDoctors(dRes.data.data || []);
       setMedicines(mRes.data.data || []);
+      if (staffRes?.data?.data?.pharmacy) {
+        setPharmacists(staffRes.data.data.pharmacy);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -108,6 +118,17 @@ const Prescriptions = () => {
     fetchPrescriptions('');
     fetchOptions();
   }, []);
+
+  useEffect(() => {
+    if (!socket) return;
+    const refreshRx = () => fetchPrescriptions(searchQuery);
+    socket.on('prescription:new', refreshRx);
+    socket.on('prescription:dispensed', refreshRx);
+    return () => {
+      socket.off('prescription:new', refreshRx);
+      socket.off('prescription:dispensed', refreshRx);
+    };
+  }, [socket, searchQuery]);
 
   const handleAddMedicineRow = () => {
     setFormData({
@@ -196,6 +217,7 @@ const Prescriptions = () => {
       setFormData({
         patient: '',
         doctor: '',
+        assigned_to: '',
         symptom: '',
         diagnosis: '',
         advice: '',
@@ -302,6 +324,14 @@ const Prescriptions = () => {
                     <td>
                       <div style={{ fontWeight: 600 }}>{p.doctor?.name || p.doctor_name}</div>
                       <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{p.doctor?.department}</div>
+                      {p.assigned_to_name && (
+                        <span
+                          className={`badge ${String(p.assigned_to?._id || p.assigned_to) === String(user?._id) ? 'badge-primary' : 'badge-info'}`}
+                          style={{ fontSize: '0.68rem', marginTop: '2px' }}
+                        >
+                          {String(p.assigned_to?._id || p.assigned_to) === String(user?._id) ? '★ Assigned to You' : `Pharm: ${p.assigned_to_name}`}
+                        </span>
+                      )}
                     </td>
                     <td>
                       {p.items?.map((item, i) => (
@@ -565,6 +595,21 @@ const Prescriptions = () => {
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="rx-pharmacist">Appointed Pharmacist (Optional)</label>
+              <select
+                id="rx-pharmacist"
+                className="form-control"
+                value={formData.assigned_to}
+                onChange={(e) => setFormData({ ...formData, assigned_to: e.target.value })}
+              >
+                <option value="">-- Auto-Notify All Active Pharmacists --</option>
+                {pharmacists.map((ph) => (
+                  <option key={ph._id} value={ph._id}>{ph.name} ({ph.role})</option>
+                ))}
+              </select>
             </div>
 
             <div className="form-row">

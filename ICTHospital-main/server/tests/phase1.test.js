@@ -292,9 +292,11 @@ describe('ANE Hospital Step 1 & Phase 1 Verification', () => {
         active: true,
       };
       jest.spyOn(User, 'findById').mockImplementation(() => makeQuery(docUser));
+      jest.spyOn(User, 'find').mockImplementation(() => makeQuery([]));
       jest.spyOn(RolePermission, 'findOne').mockImplementation(() => makeQuery(null));
       jest.spyOn(AuditLog, 'create').mockResolvedValue({});
       jest.spyOn(Notification, 'create').mockImplementation(async (doc) => ({ _id: new mongoose.Types.ObjectId(), ...doc }));
+      jest.spyOn(Notification, 'insertMany').mockResolvedValue([]);
       jest.spyOn(pushService, 'sendPushToUser').mockResolvedValue({ sent: 1 });
     };
 

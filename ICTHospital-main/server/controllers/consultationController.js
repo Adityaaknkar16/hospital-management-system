@@ -7,11 +7,14 @@ const LabOrder = require('../models/LabOrder');
 const LabCategory = require('../models/LabCategory');
 const Radiology = require('../models/Radiology');
 const RadiologyExam = require('../models/RadiologyExam');
+const Prescription = require('../models/Prescription');
 const { logAuditAction } = require('../middleware/audit');
 const {
+  resolveAssignedUser,
   emitQueueUpdated,
   emitLabOrderCreated,
   emitRadiologyOrderCreated,
+  emitPharmacyReferralCreated,
 } = require('../services/diagnosticEventService');
 
 const SYSTEMS = {
@@ -135,7 +138,7 @@ exports.getConsultationByVisit = async (req, res) => {
       };
     }
 
-    const [previous, templates, labCatalogue, radiologyCatalogue, labOrders, radiologyOrders] = await Promise.all([
+    const [previous, templates, labCatalogue, radiologyCatalogue, labOrders, radiologyOrders, prescriptions] = await Promise.all([
       Consultation.find({ patient: visit.patient._id, appointment: { $ne: visit._id } })
         .populate('doctor', 'name')
         .sort({ date: -1, createdAt: -1 })
@@ -160,6 +163,14 @@ exports.getConsultationByVisit = async (req, res) => {
       })
         .sort({ createdAt: -1 })
         .lean(),
+      Prescription.find({
+        $or: [
+          { appointment_id: visit._id },
+          { patient: visit.patient._id, date: visit.date || new Date().toISOString().split('T')[0] },
+        ],
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
     ]);
 
     res.json({
@@ -175,6 +186,7 @@ exports.getConsultationByVisit = async (req, res) => {
         radiologyCatalogue,
         labOrders,
         radiologyOrders,
+        prescriptions,
         systems: SYSTEMS,
         pastConditions: PAST_CONDITIONS,
         vaccines: VACCINES,
@@ -216,8 +228,13 @@ exports.saveVisitConsultation = async (req, res) => {
       notes = '',
       action = 'save',
       lab_test_ids = [],
+      lab_assigned_to = null,
       radiology_exam_ids = [],
+      radiology_assigned_to = null,
       radiology_urgent = false,
+      pharmacy_items = [],
+      pharmacy_assigned_to = null,
+      pharmacy_advice = '',
       template_name = '',
     } = req.body;
 
@@ -294,6 +311,13 @@ exports.saveVisitConsultation = async (req, res) => {
     const extras = [];
     let createdLabOrder = null;
     const createdRadiologyOrders = [];
+    let createdPrescription = null;
+
+    const [labAssignedUser, radAssignedUser, pharmAssignedUser] = await Promise.all([
+      lab_assigned_to ? resolveAssignedUser(lab_assigned_to) : Promise.resolve(null),
+      radiology_assigned_to ? resolveAssignedUser(radiology_assigned_to) : Promise.resolve(null),
+      pharmacy_assigned_to ? resolveAssignedUser(pharmacy_assigned_to) : Promise.resolve(null),
+    ]);
 
     if (Array.isArray(lab_test_ids) && lab_test_ids.length > 0) {
       const cats = await LabCategory.find({ _id: { $in: lab_test_ids } }).lean();
@@ -311,6 +335,8 @@ exports.saveVisitConsultation = async (req, res) => {
           patient_name: patientDoc?.name || visit.patient_name,
           doctor: visit.doctor,
           doctor_name: doctorDoc?.name || visit.doctor_name,
+          assigned_to: labAssignedUser?._id || null,
+          assigned_to_name: labAssignedUser?.name || '',
           appointment_id: visit._id,
           admission_id: visit.admission_id || null,
           date: visit.date || new Date().toISOString().split('T')[0],
@@ -322,6 +348,7 @@ exports.saveVisitConsultation = async (req, res) => {
           patientDoc,
           doctorDoc,
           actorUserId: req.user?._id,
+          assignedUser: labAssignedUser,
         });
         extras.push(`Lab order ${labOrder.order_number} raised`);
       }
@@ -339,6 +366,8 @@ exports.saveVisitConsultation = async (req, res) => {
           patient_name: patientDoc?.name || visit.patient_name,
           doctor: visit.doctor,
           doctor_name: doctorDoc?.name || visit.doctor_name,
+          assigned_to: radAssignedUser?._id || null,
+          assigned_to_name: radAssignedUser?.name || '',
           appointment_id: visit._id,
           date: visit.date || new Date().toISOString().split('T')[0],
           urgent: Boolean(radiology_urgent),
@@ -352,12 +381,61 @@ exports.saveVisitConsultation = async (req, res) => {
           patientDoc,
           doctorDoc,
           actorUserId: req.user?._id,
+          assignedUser: radAssignedUser,
         });
         extras.push(`${createdRadiologyOrders.length} radiology exam(s) ordered`);
       }
     }
 
-    if (!createdLabOrder && createdRadiologyOrders.length === 0) {
+    const validPharmItems = (Array.isArray(pharmacy_items) ? pharmacy_items : [])
+      .filter((it) => String(it?.medicine_name || it?.name || '').trim())
+      .map((it) => {
+        const medName = String(it.medicine_name || it.name || '').trim();
+        const dur = Number(it.duration_days ?? it.days) || 5;
+        return {
+          medicine: it.medicine || null,
+          name: medName,
+          medicine_name: medName,
+          strength: it.strength || '',
+          dose: it.dose || '1 tablet',
+          dosage: [it.strength, it.dose].filter(Boolean).join(' ').trim() || it.dosage || '',
+          frequency: it.frequency || '1-0-1',
+          food_relation: it.food_relation || 'after',
+          duration_days: dur,
+          days: dur,
+          duration: `${dur} days`,
+          instructions: it.instructions || 'Take as directed',
+        };
+      });
+
+    if (validPharmItems.length > 0) {
+      createdPrescription = await Prescription.create({
+        patient: visit.patient,
+        patient_name: patientDoc?.name || visit.patient_name,
+        doctor: visit.doctor,
+        doctor_name: doctorDoc?.name || visit.doctor_name,
+        assigned_to: pharmAssignedUser?._id || null,
+        assigned_to_name: pharmAssignedUser?.name || '',
+        appointment_id: visit._id,
+        admission_id: visit.admission_id || null,
+        date: visit.date || new Date().toISOString().split('T')[0],
+        symptom: c.presenting_complaint || '',
+        diagnosis: c.diagnosis || c.provisional_diagnosis || '',
+        advice: String(pharmacy_advice || c.treatment || c.plan || '').trim(),
+        dispense_status: 'pending',
+        items: validPharmItems,
+      });
+
+      await emitPharmacyReferralCreated(createdPrescription, {
+        patientDoc,
+        doctorDoc,
+        actorUserId: req.user?._id,
+        assignedUser: pharmAssignedUser,
+      });
+      extras.push(`Pharmacy Rx ${createdPrescription.rx_number || ''} referred (${validPharmItems.length} med(s))`);
+    }
+
+    if (!createdLabOrder && createdRadiologyOrders.length === 0 && !createdPrescription) {
       emitQueueUpdated({
         source: 'consultation_saved',
         appointment_id: visit._id,
@@ -398,6 +476,7 @@ exports.saveVisitConsultation = async (req, res) => {
       visitStatus: visit.status,
       labOrder: createdLabOrder,
       radiologyOrders: createdRadiologyOrders,
+      prescription: createdPrescription,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

@@ -2,6 +2,14 @@ const Notification = require('../models/Notification');
 const PushSubscription = require('../models/PushSubscription');
 const { getPublicKey } = require('../services/pushService');
 
+const buildUserNotifFilter = (user) => ({
+  $or: [
+    { recipient: user._id },
+    { recipient: null, role: user.group },
+    { recipient: { $exists: false }, role: user.group },
+  ],
+});
+
 // @desc    Get current user's notifications
 // @route   GET /api/notifications
 // @access  Private
@@ -11,9 +19,7 @@ exports.getMyNotifications = async (req, res) => {
     const page = parseInt(req.query.page, 10) || 1;
     const skip = (page - 1) * limit;
 
-    const query = {
-      $or: [{ recipient: req.user._id }, { role: req.user.group }],
-    };
+    const query = buildUserNotifFilter(req.user);
 
     const [notifications, total, unread] = await Promise.all([
       Notification.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit),
@@ -42,7 +48,7 @@ exports.getMyNotifications = async (req, res) => {
 exports.getUnreadCount = async (req, res) => {
   try {
     const unread = await Notification.countDocuments({
-      $or: [{ recipient: req.user._id }, { role: req.user.group }],
+      ...buildUserNotifFilter(req.user),
       read: false,
     });
     res.json({ success: true, unreadCount: unread });
@@ -59,7 +65,7 @@ exports.markAsRead = async (req, res) => {
     const notif = await Notification.findOneAndUpdate(
       {
         _id: req.params.id,
-        $or: [{ recipient: req.user._id }, { role: req.user.group }],
+        ...buildUserNotifFilter(req.user),
       },
       { read: true, read_at: new Date() },
       { new: true }
@@ -82,7 +88,7 @@ exports.markAllAsRead = async (req, res) => {
   try {
     await Notification.updateMany(
       {
-        $or: [{ recipient: req.user._id }, { role: req.user.group }],
+        ...buildUserNotifFilter(req.user),
         read: false,
       },
       { read: true, read_at: new Date() }

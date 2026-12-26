@@ -7,6 +7,7 @@ const socketService = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
 const { saveLabReportFile, readLabReportFile } = require('../utils/fileStorage');
 const {
+  resolveAssignedUser,
   emitLabOrderCreated,
   emitLabStatusChanged,
   emitLabReportReady,
@@ -25,6 +26,7 @@ exports.getLabOrders = async (req, res) => {
     const orders = await LabOrder.find(filter)
       .populate('patient', 'name patient_id phone age sex bloodgroup')
       .populate('doctor', 'name department room_number')
+      .populate('assigned_to', 'firstname lastname login group')
       .sort({ createdAt: -1 });
 
     res.json({ success: true, count: orders.length, data: orders });
@@ -50,6 +52,7 @@ exports.createLabOrder = async (req, res) => {
     const {
       patient,
       doctor,
+      assigned_to = null,
       appointment_id,
       admission_id = null,
       date,
@@ -61,9 +64,10 @@ exports.createLabOrder = async (req, res) => {
       slot_time = '9:00 AM - 5:00 PM',
     } = req.body;
 
-    const [patientDoc, doctorDoc] = await Promise.all([
+    const [patientDoc, doctorDoc, assignedUser] = await Promise.all([
       Patient.findById(patient),
       Doctor.findById(doctor),
+      assigned_to ? resolveAssignedUser(assigned_to) : Promise.resolve(null),
     ]);
 
     if (!patientDoc || !doctorDoc) {
@@ -77,6 +81,8 @@ exports.createLabOrder = async (req, res) => {
       patient_name: patientDoc.name,
       doctor,
       doctor_name: doctorDoc.name,
+      assigned_to: assignedUser?._id || null,
+      assigned_to_name: assignedUser?.name || '',
       appointment_id: appointment_id || null,
       admission_id: admission_id || null,
       date: date || new Date().toISOString().split('T')[0],
@@ -96,6 +102,7 @@ exports.createLabOrder = async (req, res) => {
       patientDoc,
       doctorDoc,
       actorUserId: req.user?._id,
+      assignedUser,
     });
 
     await logAuditAction({

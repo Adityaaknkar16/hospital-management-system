@@ -1,10 +1,9 @@
 const Prescription = require('../models/Prescription');
 const Patient = require('../models/Patient');
 const Doctor = require('../models/Doctor');
-const User = require('../models/User');
-const { emitToRole, emitToPatient, notifyUser } = require('../config/socket');
 const { logAuditAction } = require('../middleware/audit');
 const { lookupPrescriptions } = require('../utils/prescriptionLookup');
+const { resolveAssignedUser, emitPharmacyReferralCreated } = require('../services/diagnosticEventService');
 
 const normalizePrescriptionItems = (items = []) =>
   (Array.isArray(items) ? items : []).map((raw) => {
@@ -74,6 +73,7 @@ exports.createPrescription = async (req, res) => {
     const {
       patient,
       doctor,
+      assigned_to = null,
       appointment_id,
       admission_id = null,
       date,
@@ -90,9 +90,10 @@ exports.createPrescription = async (req, res) => {
       items = [],
     } = req.body;
 
-    const [patientDoc, doctorDoc] = await Promise.all([
+    const [patientDoc, doctorDoc, assignedUser] = await Promise.all([
       Patient.findById(patient),
       Doctor.findById(doctor),
+      assigned_to ? resolveAssignedUser(assigned_to) : Promise.resolve(null),
     ]);
 
     if (!patientDoc || !doctorDoc) {
@@ -104,6 +105,8 @@ exports.createPrescription = async (req, res) => {
       patient_name: patientDoc.name,
       doctor,
       doctor_name: doctorDoc.name,
+      assigned_to: assignedUser?._id || null,
+      assigned_to_name: assignedUser?.name || '',
       appointment_id: appointment_id || null,
       admission_id: admission_id || null,
       date: date || new Date().toISOString().split('T')[0],
@@ -121,54 +124,12 @@ exports.createPrescription = async (req, res) => {
       items: normalizePrescriptionItems(items),
     });
 
-    // Real-time broadcasts
-    // 1. Notify Pharmacy Panel of new digital prescription awaiting dispensing
-    emitToRole('pharmacist', 'prescription:new', {
-      prescriptionId: prescription._id,
-      patient_id: patientDoc.patient_id,
-      patient_name: patientDoc.name,
-      doctor_name: doctorDoc.name,
-      date: prescription.date,
-      itemCount: prescription.items.length,
+    await emitPharmacyReferralCreated(prescription, {
+      patientDoc,
+      doctorDoc,
+      actorUserId: req.user?._id,
+      assignedUser,
     });
-
-    // 2. Push prescription alert to Patient App
-    emitToPatient(patientDoc._id, 'prescription:issued', {
-      prescriptionId: prescription._id,
-      doctor_name: doctorDoc.name,
-      advice: prescription.advice,
-      items: prescription.items,
-    });
-
-    // 3. In-app notification to patient user account
-    const patientUser = await User.findOne({ patient_id: patientDoc._id });
-    if (patientUser) {
-      await notifyUser({
-        userId: patientUser._id,
-        title: `Digital Prescription from Dr. ${doctorDoc.name}`,
-        message: `Your prescription has been finalized with ${prescription.items.length} prescribed medications.`,
-        type: 'clinical',
-        link: '/portal/prescriptions',
-      });
-    }
-
-    // 4. If admission recommended, notify Nursing Supervisor and Bed Ward
-    if (prescription.admission_recommended) {
-      emitToRole('nurse', 'admission:recommended', {
-        prescriptionId: prescription._id,
-        patient_id: patientDoc.patient_id,
-        patient_name: patientDoc.name,
-        department: prescription.admission_department,
-        urgency: prescription.admission_urgency,
-      });
-      emitToRole('nursing_supervisor', 'admission:recommended', {
-        prescriptionId: prescription._id,
-        patient_id: patientDoc.patient_id,
-        patient_name: patientDoc.name,
-        department: prescription.admission_department,
-        urgency: prescription.admission_urgency,
-      });
-    }
 
     await logAuditAction({
       userId: req.user?._id,

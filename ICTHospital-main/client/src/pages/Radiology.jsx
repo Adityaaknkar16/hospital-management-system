@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
 import { Scan, Plus, Receipt, Printer, CheckCircle, AlertTriangle, Calendar, XCircle } from 'lucide-react';
@@ -15,12 +16,14 @@ const MODALITIES = {
 };
 
 const Radiology = () => {
+  const { user } = useAuth();
   const { socket } = useSocket();
   const [activeTab, setActiveTab] = useState('worklist');
   const [orders, setOrders] = useState([]);
   const [catalogue, setCatalogue] = useState([]);
   const [patients, setPatients] = useState([]);
   const [doctors, setDoctors] = useState([]);
+  const [radStaff, setRadStaff] = useState([]);
   const [services, setServices] = useState([]);
   const [filters, setFilters] = useState({ status: 'open', modality: '' });
   const [loading, setLoading] = useState(true);
@@ -30,6 +33,7 @@ const Radiology = () => {
   const [orderForm, setOrderForm] = useState({
     patient: '',
     doctor: '',
+    assigned_to: '',
     exams: [],
     urgent: false,
     clinical_notes: '',
@@ -59,12 +63,13 @@ const Radiology = () => {
       if (filters.status) q.set('status', filters.status);
       if (filters.modality) q.set('modality', filters.modality);
 
-      const [ordRes, catRes, patRes, docRes, srvRes] = await Promise.all([
+      const [ordRes, catRes, patRes, docRes, srvRes, staffRes] = await Promise.all([
         api.get(`/radiology?${q.toString()}`),
         api.get('/radiology/catalogue'),
         api.get('/patients?limit=200'),
         api.get('/doctors'),
         api.get('/invoices/services/all'),
+        api.get('/staff/department-assignable').catch(() => null),
       ]);
 
       setOrders(ordRes.data.data || []);
@@ -72,6 +77,9 @@ const Radiology = () => {
       setPatients(patRes.data.data || []);
       setDoctors(docRes.data.data || []);
       setServices(srvRes.data.data || []);
+      if (staffRes?.data?.data?.radiology) {
+        setRadStaff(staffRes.data.data.radiology);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -88,9 +96,11 @@ const Radiology = () => {
     const onRadiologyEvent = () => fetchAll();
     socket.on('radiology:new_order', onRadiologyEvent);
     socket.on('radiology:status_changed', onRadiologyEvent);
+    socket.on('referral:received', onRadiologyEvent);
     return () => {
       socket.off('radiology:new_order', onRadiologyEvent);
       socket.off('radiology:status_changed', onRadiologyEvent);
+      socket.off('referral:received', onRadiologyEvent);
     };
   }, [socket, filters.status, filters.modality]);
 
@@ -99,7 +109,7 @@ const Radiology = () => {
     try {
       await api.post('/radiology', orderForm);
       setShowOrderModal(false);
-      setOrderForm({ patient: '', doctor: '', exams: [], urgent: false, clinical_notes: '', bill: true });
+      setOrderForm({ patient: '', doctor: '', assigned_to: '', exams: [], urgent: false, clinical_notes: '', bill: true });
       fetchAll();
     } catch (err) {
       alert(err.response?.data?.message || 'Error placing radiology order');
@@ -281,7 +291,17 @@ const Radiology = () => {
                           <div style={{ fontWeight: 600 }}>{o.exam_name}</div>
                           <span className="badge badge-info">{MODALITIES[o.modality] || o.category}</span>
                         </td>
-                        <td>{o.doctor?.name || o.doctor_name || '-'}</td>
+                        <td>
+                          <div>{o.doctor?.name || o.doctor_name || '-'}</div>
+                          {o.assigned_to_name && (
+                            <span
+                              className={`badge ${String(o.assigned_to?._id || o.assigned_to) === String(user?._id) ? 'badge-primary' : 'badge-info'}`}
+                              style={{ fontSize: '0.68rem', marginTop: '2px' }}
+                            >
+                              {String(o.assigned_to?._id || o.assigned_to) === String(user?._id) ? '★ Assigned to You' : `Staff: ${o.assigned_to_name}`}
+                            </span>
+                          )}
+                        </td>
                         <td>
                           <span className={`badge ${
                             o.status === 'reported' || o.status === 'completed' ? 'badge-success' :
@@ -424,6 +444,21 @@ const Radiology = () => {
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="ro-assigned">Appointed Radiology Staff (Optional)</label>
+              <select
+                id="ro-assigned"
+                className="form-control"
+                value={orderForm.assigned_to}
+                onChange={(e) => setOrderForm({ ...orderForm, assigned_to: e.target.value })}
+              >
+                <option value="">-- Auto-Notify Radiology Department Staff --</option>
+                {radStaff.map((s) => (
+                  <option key={s._id} value={s._id}>{s.name} ({s.role})</option>
+                ))}
+              </select>
             </div>
 
             <div className="form-group">

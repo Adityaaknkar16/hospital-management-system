@@ -11,9 +11,27 @@ export const SocketProvider = ({ children }) => {
   const [connected, setConnected] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [toastAlerts, setToastAlerts] = useState([]);
   const [pushSupported, setPushSupported] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushStatusMsg, setPushStatusMsg] = useState('');
+
+  const dismissToast = useCallback((toastKey) => {
+    setToastAlerts((prev) => prev.filter((t) => t.toastKey !== toastKey));
+  }, []);
+
+  const pushToast = useCallback((notif) => {
+    const toastKey = String(notif?._id || `${notif?.title || 'alert'}-${Date.now()}-${Math.random()}`);
+    const item = {
+      ...notif,
+      toastKey,
+      receivedAt: notif?.createdAt || new Date().toISOString(),
+    };
+    setToastAlerts((prev) => [item, ...prev.slice(0, 3)]);
+    setTimeout(() => {
+      setToastAlerts((prev) => prev.filter((t) => t.toastKey !== toastKey));
+    }, 9000);
+  }, []);
 
   const urlBase64ToUint8Array = (base64String) => {
     const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -134,16 +152,27 @@ export const SocketProvider = ({ children }) => {
 
     newSocket.on('connect', () => {
       setConnected(true);
+      fetchNotifications();
     });
 
     newSocket.on('disconnect', () => {
       setConnected(false);
     });
 
-    // Listen for live in-app notifications
+    // Listen for live in-app notifications (deduplicated)
     newSocket.on('notification:new', (notif) => {
-      setNotifications((prev) => [notif, ...prev]);
-      setUnreadCount((prev) => prev + 1);
+      let added = true;
+      setNotifications((prev) => {
+        if (notif?._id && prev.some((existing) => String(existing._id) === String(notif._id))) {
+          added = false;
+          return prev;
+        }
+        return [notif, ...prev];
+      });
+      if (added) {
+        setUnreadCount((prev) => prev + 1);
+        pushToast(notif);
+      }
 
       // Web Notification API (browser desktop notification if permission granted)
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
@@ -163,7 +192,7 @@ export const SocketProvider = ({ children }) => {
     return () => {
       newSocket.disconnect();
     };
-  }, [user]);
+  }, [user, fetchNotifications, pushToast]);
 
   const markAsRead = async (id) => {
     try {
@@ -194,6 +223,8 @@ export const SocketProvider = ({ children }) => {
         connected,
         notifications,
         unreadCount,
+        toastAlerts,
+        dismissToast,
         markAsRead,
         markAllAsRead,
         fetchNotifications,

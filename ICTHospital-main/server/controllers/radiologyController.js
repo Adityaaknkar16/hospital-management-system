@@ -9,6 +9,7 @@ const { priceFor } = require('../services/priceListService');
 const { calculateSharesForInvoice } = require('../services/shareCalculator');
 const { logAuditAction } = require('../middleware/audit');
 const {
+  resolveAssignedUser,
   emitRadiologyOrderCreated,
   emitRadiologyUpdated,
 } = require('../services/diagnosticEventService');
@@ -110,6 +111,7 @@ exports.getRadiologyList = async (req, res) => {
     const list = await Radiology.find(filter)
       .populate('patient', 'name patient_id phone sex age')
       .populate('doctor', 'name department')
+      .populate('assigned_to', 'firstname lastname login group')
       .populate('exam', 'name modality report_template service')
       .populate('reported_by', 'firstname lastname login')
       .populate('invoice_id', 'invoice_number gross_total payments')
@@ -148,13 +150,15 @@ exports.getRadiologyOrderById = async (req, res) => {
 
 exports.createRadiologyOrder = async (req, res) => {
   try {
-    const { patient, doctor, appointment_id = null, exams, exam_name, category, urgent = false, clinical_notes = '', bill = false } = req.body;
+    const { patient, doctor, assigned_to = null, appointment_id = null, exams, exam_name, category, urgent = false, clinical_notes = '', bill = false } = req.body;
 
     const patientDoc = await Patient.findById(patient);
     if (!patientDoc) return res.status(404).json({ success: false, message: 'Patient not found' });
 
-    let doctorDoc = null;
-    if (doctor) doctorDoc = await Doctor.findById(doctor);
+    const [doctorDoc, assignedUser] = await Promise.all([
+      doctor ? Doctor.findById(doctor) : Promise.resolve(null),
+      assigned_to ? resolveAssignedUser(assigned_to) : Promise.resolve(null),
+    ]);
 
     const created = [];
     if (Array.isArray(exams) && exams.length > 0) {
@@ -169,6 +173,8 @@ exports.createRadiologyOrder = async (req, res) => {
           patient_name: patientDoc.name,
           doctor: doctor || null,
           doctor_name: doctorDoc?.name || '',
+          assigned_to: assignedUser?._id || null,
+          assigned_to_name: assignedUser?.name || '',
           appointment_id: appointment_id || null,
           urgent: Boolean(urgent),
           clinical_notes,
@@ -183,6 +189,8 @@ exports.createRadiologyOrder = async (req, res) => {
         patient_name: patientDoc.name,
         doctor: doctor || null,
         doctor_name: doctorDoc?.name || '',
+        assigned_to: assignedUser?._id || null,
+        assigned_to_name: assignedUser?.name || '',
         appointment_id: appointment_id || null,
         exam_name,
         modality: category && MODALITIES[category.toLowerCase()] ? category.toLowerCase() : 'xray',
@@ -206,6 +214,7 @@ exports.createRadiologyOrder = async (req, res) => {
       patientDoc,
       doctorDoc,
       actorUserId: req.user?._id,
+      assignedUser,
     });
 
     await logAuditAction({

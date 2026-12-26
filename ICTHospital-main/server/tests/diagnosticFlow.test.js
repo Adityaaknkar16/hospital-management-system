@@ -33,12 +33,14 @@ describe('Diagnostic Test Flow (Consultations / Lab -> Laboratory, Doctor Dashbo
   let LabCategory;
   let Radiology;
   let RadiologyExam;
+  let Prescription;
   let AuditLog;
   let Notification;
   let socketMod;
 
   const docUserId = new mongoose.Types.ObjectId();
   const labUserId = new mongoose.Types.ObjectId();
+  const pharmUserId = new mongoose.Types.ObjectId();
   const nurseUserId = new mongoose.Types.ObjectId();
   const docId = new mongoose.Types.ObjectId();
   const patId = new mongoose.Types.ObjectId();
@@ -71,6 +73,7 @@ describe('Diagnostic Test Flow (Consultations / Lab -> Laboratory, Doctor Dashbo
     LabCategory = require('../models/LabCategory');
     Radiology = require('../models/Radiology');
     RadiologyExam = require('../models/RadiologyExam');
+    Prescription = require('../models/Prescription');
     AuditLog = require('../models/AuditLog');
     Notification = require('../models/Notification');
     socketMod = require('../config/socket');
@@ -278,6 +281,19 @@ describe('Diagnostic Test Flow (Consultations / Lab -> Laboratory, Doctor Dashbo
         },
       ])
     );
+    jest.spyOn(Prescription, 'find').mockImplementation(() =>
+      makeQuery([
+        {
+          _id: new mongoose.Types.ObjectId(),
+          rx_number: 'RX-1045',
+          patient: patId,
+          appointment_id: apptId,
+          date: today,
+          dispense_status: 'pending',
+          items: [{ medicine_name: 'Amoxicillin 500mg' }],
+        },
+      ])
+    );
 
     const res = await request(app)
       .get('/api/opd/queue')
@@ -301,6 +317,14 @@ describe('Diagnostic Test Flow (Consultations / Lab -> Laboratory, Doctor Dashbo
       expect.objectContaining({
         orderCount: 1,
         examNames: ['Chest X-Ray PA'],
+      })
+    );
+    expect(row.prescription_summary).toEqual(
+      expect.objectContaining({
+        orderCount: 1,
+        pendingCount: 1,
+        dispensedCount: 0,
+        rxNumbers: ['RX-1045'],
       })
     );
   });
@@ -354,5 +378,179 @@ describe('Diagnostic Test Flow (Consultations / Lab -> Laboratory, Doctor Dashbo
     expect(res.body.doctor).toEqual(expect.objectContaining({ name: 'Dr. Sarah Connor' }));
     expect(res.body.doctorWorklist).toHaveLength(1);
     expect(res.body.worklist).toHaveLength(1);
+  });
+
+  test('Doctor referring patient to Pharmacy notifies appointed pharmacist personally and updates Dashboard & Queue', async () => {
+    const docUser = { _id: docUserId, firstname: 'Sarah', lastname: 'Connor', login: 'dr.sarah', group: 'doctor', active: true };
+    const appointedPharmacist = {
+      _id: pharmUserId,
+      firstname: 'Lisa',
+      lastname: 'Brown',
+      login: 'pharmacist',
+      group: 'pharmacist',
+      active: true,
+    };
+
+    jest.spyOn(User, 'findById').mockImplementation((id) => {
+      if (String(id) === String(pharmUserId)) return makeQuery(appointedPharmacist);
+      return makeQuery(docUser);
+    });
+    jest.spyOn(User, 'findOne').mockImplementation(() => makeQuery({ _id: patUserId }));
+    jest.spyOn(User, 'find').mockImplementation(() => makeQuery([{ _id: pharmUserId }]));
+    jest.spyOn(RolePermission, 'findOne').mockImplementation(() => makeQuery(null));
+    jest.spyOn(AuditLog, 'create').mockResolvedValue({});
+    const notifCreateSpy = jest
+      .spyOn(Notification, 'create')
+      .mockImplementation(async (doc) => ({ _id: new mongoose.Types.ObjectId(), ...doc }));
+    jest.spyOn(Notification, 'insertMany').mockResolvedValue([]);
+
+    jest.spyOn(Patient, 'findById').mockImplementation(() =>
+      makeQuery({ _id: patId, name: 'Alice Patient', patient_id: 'P-1001' })
+    );
+    jest.spyOn(Doctor, 'findById').mockImplementation(() =>
+      makeQuery({ _id: docId, name: 'Dr. Sarah Connor', department: 'Medicine', user_id: docUserId })
+    );
+    jest.spyOn(Prescription, 'create').mockImplementation(async (doc) => ({
+      _id: new mongoose.Types.ObjectId(),
+      rx_number: 'RX-2026',
+      ...doc,
+    }));
+
+    const emitToUserSpy = jest.spyOn(socketMod, 'emitToUser').mockImplementation(() => {});
+    const emitToRolesSpy = jest.spyOn(socketMod, 'emitToRoles').mockImplementation(() => {});
+    const emitToPatientSpy = jest.spyOn(socketMod, 'emitToPatient').mockImplementation(() => {});
+
+    const res = await request(app)
+      .post('/api/prescriptions')
+      .set('Authorization', `Bearer ${makeToken(docUserId)}`)
+      .send({
+        patient: String(patId),
+        doctor: String(docId),
+        assigned_to: String(pharmUserId),
+        appointment_id: String(apptId),
+        items: [{ medicine_name: 'Azithromycin 500mg', strength: '500mg', dose: '1 tablet', duration_days: 3 }],
+      });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.data.assigned_to_name).toBe('Lisa Brown');
+    expect(emitToUserSpy).toHaveBeenCalledWith(
+      pharmUserId,
+      'referral:received',
+      expect.objectContaining({
+        department: 'pharmacy',
+        appointedToYou: true,
+        rx_number: 'RX-2026',
+      })
+    );
+    expect(emitToRolesSpy).toHaveBeenCalledWith(
+      expect.arrayContaining(['pharmacist', 'doctor', 'admin']),
+      'prescription:new',
+      expect.objectContaining({ rx_number: 'RX-2026', assigned_to_name: 'Lisa Brown' })
+    );
+    expect(emitToRolesSpy).toHaveBeenCalledWith(
+      expect.arrayContaining(['doctor', 'nurse', 'receptionist']),
+      'queue:updated',
+      expect.objectContaining({ source: 'pharmacy_referral' })
+    );
+    expect(emitToPatientSpy).toHaveBeenCalledWith(String(patId), 'prescription:issued', expect.any(Object));
+    expect(notifCreateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipient: pharmUserId,
+        title: '[Assigned to You] Pharmacy Referral: RX-2026',
+        link: '/pharmacy',
+        metadata: expect.objectContaining({ department: 'pharmacy', appointed: true }),
+      })
+    );
+  });
+
+  test('Consultation multi-department referral refers Lab, Radiology, and Pharmacy with appointed staff notifications', async () => {
+    const docUser = { _id: docUserId, firstname: 'Sarah', lastname: 'Connor', login: 'dr.sarah', group: 'doctor', active: true };
+    const appointedLab = { _id: labUserId, firstname: 'James', lastname: 'Miller', login: 'laboratorist', group: 'laboratorist', active: true };
+    const appointedPharm = { _id: pharmUserId, firstname: 'Lisa', lastname: 'Brown', login: 'pharmacist', group: 'pharmacist', active: true };
+
+    jest.spyOn(User, 'findById').mockImplementation((id) => {
+      if (String(id) === String(labUserId)) return makeQuery(appointedLab);
+      if (String(id) === String(pharmUserId)) return makeQuery(appointedPharm);
+      return makeQuery(docUser);
+    });
+    jest.spyOn(User, 'findOne').mockImplementation(() => makeQuery({ _id: patUserId }));
+    jest.spyOn(User, 'find').mockImplementation(() => makeQuery([{ _id: labUserId }]));
+    jest.spyOn(RolePermission, 'findOne').mockImplementation(() => makeQuery(null));
+    jest.spyOn(AuditLog, 'create').mockResolvedValue({});
+    const notifCreateSpy = jest
+      .spyOn(Notification, 'create')
+      .mockImplementation(async (doc) => ({ _id: new mongoose.Types.ObjectId(), ...doc }));
+    jest.spyOn(Notification, 'insertMany').mockResolvedValue([]);
+
+    const today = new Date().toISOString().split('T')[0];
+    jest.spyOn(Appointment, 'findById').mockImplementation(() =>
+      makeQuery({
+        _id: apptId,
+        patient: patId,
+        patient_name: 'Alice Patient',
+        doctor: docId,
+        doctor_name: 'Dr. Sarah Connor',
+        date: today,
+        status: 'in consultation',
+        save: jest.fn().mockResolvedValue(true),
+      })
+    );
+    jest.spyOn(Patient, 'findById').mockImplementation(() => makeQuery({ _id: patId, name: 'Alice Patient', patient_id: 'P-1001' }));
+    jest.spyOn(Doctor, 'findById').mockImplementation(() => makeQuery({ _id: docId, name: 'Dr. Sarah Connor', user_id: docUserId }));
+    jest.spyOn(Consultation, 'findOne').mockImplementation(() => makeQuery(null));
+    jest.spyOn(Consultation.prototype, 'save').mockResolvedValue(true);
+
+    const catId = new mongoose.Types.ObjectId();
+    const examId = new mongoose.Types.ObjectId();
+    jest.spyOn(LabCategory, 'find').mockImplementation(() => makeQuery([{ _id: catId, category: 'Blood Culture', price: 40 }]));
+    jest.spyOn(RadiologyExam, 'find').mockImplementation(() => makeQuery([{ _id: examId, name: 'MRI Brain', modality: 'mri' }]));
+    jest.spyOn(LabOrder, 'create').mockImplementation(async (d) => ({ _id: new mongoose.Types.ObjectId(), order_number: 'LAB-9901', ...d }));
+    jest.spyOn(Radiology, 'create').mockImplementation(async (d) => ({ _id: new mongoose.Types.ObjectId(), order_number: 'RAD-9901', ...d }));
+    jest.spyOn(Prescription, 'create').mockImplementation(async (d) => ({ _id: new mongoose.Types.ObjectId(), rx_number: 'RX-9901', ...d }));
+
+    const emitToUserSpy = jest.spyOn(socketMod, 'emitToUser').mockImplementation(() => {});
+    jest.spyOn(socketMod, 'emitToRoles').mockImplementation(() => {});
+    jest.spyOn(socketMod, 'emitToPatient').mockImplementation(() => {});
+
+    const res = await request(app)
+      .post(`/api/consultations/visit/${apptId}`)
+      .set('Authorization', `Bearer ${makeToken(docUserId)}`)
+      .send({
+        action: 'awaiting_reports',
+        lab_test_ids: [String(catId)],
+        lab_assigned_to: String(labUserId),
+        radiology_exam_ids: [String(examId)],
+        radiology_assigned_to: String(labUserId),
+        pharmacy_assigned_to: String(pharmUserId),
+        pharmacy_items: [{ medicine_name: 'Ceftriaxone 1g', strength: '1g', dose: '1 vial', duration_days: 5 }],
+      });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.visitStatus).toBe('awaiting_reports');
+    expect(emitToUserSpy).toHaveBeenCalledWith(labUserId, 'referral:received', expect.objectContaining({ department: 'laboratory', appointedToYou: true }));
+    expect(emitToUserSpy).toHaveBeenCalledWith(labUserId, 'referral:received', expect.objectContaining({ department: 'radiology', appointedToYou: true }));
+    expect(emitToUserSpy).toHaveBeenCalledWith(pharmUserId, 'referral:received', expect.objectContaining({ department: 'pharmacy', appointedToYou: true }));
+    expect(notifCreateSpy).toHaveBeenCalledWith(expect.objectContaining({ recipient: pharmUserId, title: '[Assigned to You] Pharmacy Referral: RX-9901' }));
+  });
+
+  test('GET /api/staff/department-assignable returns Lab, Radiology, and Pharmacy assignable staff', async () => {
+    const docUser = { _id: docUserId, firstname: 'Sarah', lastname: 'Connor', login: 'dr.sarah', group: 'doctor', active: true };
+    jest.spyOn(User, 'findById').mockImplementation(() => makeQuery(docUser));
+    jest.spyOn(User, 'find').mockImplementation(() =>
+      makeQuery([
+        { _id: labUserId, firstname: 'James', lastname: 'Miller', login: 'laboratorist', group: 'laboratorist' },
+        { _id: pharmUserId, firstname: 'Lisa', lastname: 'Brown', login: 'pharmacist', group: 'pharmacist' },
+        { _id: nurseUserId, firstname: 'Emily', lastname: 'Davis', login: 'nurse', group: 'nurse' },
+      ])
+    );
+
+    const res = await request(app)
+      .get('/api/staff/department-assignable')
+      .set('Authorization', `Bearer ${makeToken(docUserId)}`);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.laboratory).toHaveLength(1);
+    expect(res.body.data.pharmacy).toHaveLength(1);
+    expect(res.body.data.radiology).toHaveLength(2);
   });
 });

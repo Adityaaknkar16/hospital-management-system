@@ -174,7 +174,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
     'appointment_view', 'appointment_update',
     'admission_view', 'admission_add', 'admission_discharge', 'admission_request_view',
     'bed_view', 'bed_allot', 'bed_release', 'ward_view',
-    'prescription_view', 'lab_test_view', 'lab_test_update',
+    'prescription_view', 'lab_test_view', 'lab_test_update', 'diagnostic_report_view',
     'medicine_view', 'nurse_view', 'shift_handover_manage', 'pharmacy_issue_view',
     'opd_awaiting_reports', 'notification_view', 'push_subscribe',
   ],

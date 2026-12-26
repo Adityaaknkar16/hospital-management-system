@@ -50,6 +50,7 @@ const lookupPrescriptions = async ({
   return Prescription.find(filter)
     .populate('patient', 'name patient_id phone age sex bloodgroup')
     .populate('doctor', 'name department room_number')
+    .populate('assigned_to', 'firstname lastname login group')
     .sort({ createdAt: -1 })
     .limit(limit);
 };

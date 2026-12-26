@@ -8,6 +8,7 @@ const { withTransaction } = require('../utils/transaction');
 const { lookupPrescriptions } = require('../utils/prescriptionLookup');
 const { logAuditAction } = require('../middleware/audit');
 const socketService = require('../config/socket');
+const { emitPharmacyDispensed } = require('../services/diagnosticEventService');
 
 const deductStockForItems = async (items, session) => {
   let subtotal = 0;
@@ -127,13 +128,14 @@ exports.dispense = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No items provided for dispensing' });
     }
 
-    const { createdSale, lowStockWarnings } = await withTransaction(async (session) => {
+    const { createdSale, linkedRx, lowStockWarnings } = await withTransaction(async (session) => {
       const { subtotal, verifiedItems, lowStockWarnings } = await deductStockForItems(items, session);
 
       const grossTotal = Math.max(0, Math.round((subtotal - Number(discount || 0) + Number(vat || 0)) * 100) / 100);
       let patientName = 'Walk-in Customer';
       let resolvedPatient = patient || null;
       let rxNumber = '';
+      let linkedRxDoc = null;
 
       if (prescription_id) {
         const rx = await Prescription.findById(prescription_id).session(session || null);
@@ -148,6 +150,7 @@ exports.dispense = async (req, res) => {
           ? dispense_status
           : 'dispensed';
         await rx.save(session ? { session } : undefined);
+        linkedRxDoc = rx;
       }
 
       if (resolvedPatient) {
@@ -186,11 +189,15 @@ exports.dispense = async (req, res) => {
         session ? { session } : undefined
       );
 
-      return { createdSale: created, lowStockWarnings };
+      return { createdSale: created, linkedRx: linkedRxDoc, lowStockWarnings };
     });
 
     for (const warn of lowStockWarnings) {
       socketService.emitToRole('pharmacist', 'pharmacy:low_stock', warn);
+    }
+
+    if (linkedRx) {
+      await emitPharmacyDispensed(createdSale, linkedRx, { actorUserId: req.user?._id });
     }
 
     await logAuditAction({
@@ -243,7 +250,7 @@ exports.createInpatientIssue = async (req, res) => {
       return res.status(400).json({ success: false, message: 'At least one medicine item is required to issue.' });
     }
 
-    const { issue, lowStockWarnings } = await withTransaction(async (session) => {
+    const { issue, linkedRx, lowStockWarnings } = await withTransaction(async (session) => {
       const admissionQuery = /^[0-9a-fA-F]{24}$/.test(String(admission_id))
         ? { _id: admission_id }
         : { admission_number: String(admission_id).trim() };
@@ -263,6 +270,7 @@ exports.createInpatientIssue = async (req, res) => {
       const { subtotal, verifiedItems, lowStockWarnings } = await deductStockForItems(items, session);
 
       let rxNumber = '';
+      let linkedRxDoc = null;
       if (prescription_id) {
         const rx = await Prescription.findById(prescription_id).session(session || null);
         if (!rx) {
@@ -275,6 +283,7 @@ exports.createInpatientIssue = async (req, res) => {
           ? dispense_status
           : 'dispensed';
         await rx.save(session ? { session } : undefined);
+        linkedRxDoc = rx;
       }
 
       const issuerName = req.user ? `${req.user.firstname || ''} ${req.user.lastname || ''}`.trim() || req.user.login : 'Pharmacist';
@@ -307,11 +316,15 @@ exports.createInpatientIssue = async (req, res) => {
         session ? { session } : undefined
       );
 
-      return { issue: createdIssue, lowStockWarnings };
+      return { issue: createdIssue, linkedRx: linkedRxDoc, lowStockWarnings };
     });
 
     for (const warn of lowStockWarnings) {
       socketService.emitToRole('pharmacist', 'pharmacy:low_stock', warn);
+    }
+
+    if (linkedRx) {
+      await emitPharmacyDispensed(issue, linkedRx, { actorUserId: req.user?._id });
     }
 
     socketService.emitToRoles(['nurse', 'nursing_supervisor'], 'pharmacy:inpatient_issued', {

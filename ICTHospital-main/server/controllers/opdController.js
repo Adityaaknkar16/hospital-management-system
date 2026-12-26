@@ -15,6 +15,7 @@ const { logAuditAction } = require('../middleware/audit');
 
 const LabOrder = require('../models/LabOrder');
 const Radiology = require('../models/Radiology');
+const Prescription = require('../models/Prescription');
 const { STAFF_QUEUE_ROLES } = require('../services/diagnosticEventService');
 
 // Broadcast queue updates strictly to authenticated staff role rooms (never unauthenticated global broadcast)
@@ -79,7 +80,7 @@ exports.getQueue = async (req, res) => {
     const apptIds = queue.map((q) => q._id);
     const patientIds = queue.map((q) => q.patient?._id || q.patient).filter(Boolean);
 
-    const [labOrders, radOrders] = queue.length > 0
+    const [labOrders, radOrders, rxOrders] = queue.length > 0
       ? await Promise.all([
           LabOrder.find({
             $or: [
@@ -87,7 +88,7 @@ exports.getQueue = async (req, res) => {
               { patient: { $in: patientIds }, date: queueDate },
             ],
           })
-            .select('order_number patient doctor appointment_id date status sample_status payment_status emergency_override report_file report_file_url room_number slot_time tests priority createdAt')
+            .select('order_number patient doctor assigned_to assigned_to_name appointment_id date status sample_status payment_status emergency_override report_file report_file_url room_number slot_time tests priority createdAt')
             .sort({ createdAt: -1 })
             .lean(),
           Radiology.find({
@@ -96,11 +97,20 @@ exports.getQueue = async (req, res) => {
               { patient: { $in: patientIds }, date: queueDate },
             ],
           })
-            .select('order_number patient appointment_id date exam_name modality urgent status createdAt')
+            .select('order_number patient assigned_to assigned_to_name appointment_id date exam_name modality urgent status createdAt')
+            .sort({ createdAt: -1 })
+            .lean(),
+          Prescription.find({
+            $or: [
+              { appointment_id: { $in: apptIds } },
+              { patient: { $in: patientIds }, date: queueDate },
+            ],
+          })
+            .select('rx_number patient assigned_to assigned_to_name appointment_id date dispense_status items createdAt')
             .sort({ createdAt: -1 })
             .lean(),
         ])
-      : [[], []];
+      : [[], [], []];
 
     const enrichedQueue = queue.map((q) => {
       const qIdStr = String(q._id);
@@ -114,6 +124,10 @@ exports.getQueue = async (req, res) => {
         if (r.appointment_id) return String(r.appointment_id) === qIdStr;
         return String(r.patient?._id || r.patient || '') === qPatientStr;
       });
+      const matchingRx = rxOrders.filter((p) => {
+        if (p.appointment_id) return String(p.appointment_id) === qIdStr;
+        return String(p.patient?._id || p.patient || '') === qPatientStr;
+      });
 
       const labItems = matchingLabs.map((o) => ({
         _id: o._id,
@@ -121,6 +135,8 @@ exports.getQueue = async (req, res) => {
         status: o.status,
         sample_status: o.sample_status,
         payment_status: o.payment_status,
+        assigned_to: o.assigned_to || null,
+        assigned_to_name: o.assigned_to_name || '',
         has_report_file: Boolean(o.report_file?.storage_key || o.report_file_url),
         room_number: o.room_number,
         slot_time: o.slot_time,
@@ -140,6 +156,7 @@ exports.getQueue = async (req, res) => {
         ...q,
         lab_orders: labItems,
         radiology_orders: matchingRads,
+        prescriptions: matchingRx,
         lab_summary: {
           orderCount: labItems.length,
           testCount: testNames.length,
@@ -154,6 +171,13 @@ exports.getQueue = async (req, res) => {
           pendingCount: matchingRads.filter((r) => !['reported', 'completed', 'cancelled'].includes(r.status)).length,
           reportedCount: matchingRads.filter((r) => ['reported', 'completed'].includes(r.status)).length,
           examNames: matchingRads.map((r) => r.exam_name).filter(Boolean),
+        },
+        prescription_summary: {
+          orderCount: matchingRx.length,
+          pendingCount: matchingRx.filter((p) => p.dispense_status !== 'dispensed').length,
+          dispensedCount: matchingRx.filter((p) => p.dispense_status === 'dispensed').length,
+          rxNumbers: matchingRx.map((p) => p.rx_number).filter(Boolean),
+          medCount: matchingRx.reduce((sum, p) => sum + (p.items?.length || 0), 0),
         },
       };
     });

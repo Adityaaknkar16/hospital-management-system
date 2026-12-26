@@ -35,6 +35,47 @@ exports.getStaffMeta = (req, res) => {
   res.json({ success: true, data: STAFF_META });
 };
 
+/**
+ * Returns active department staff User accounts assignable as the appointed person
+ * when referring a patient to Laboratory, Radiology, or Pharmacy.
+ */
+exports.getDepartmentAssignableStaff = async (req, res) => {
+  try {
+    const users = await User.find({
+      active: true,
+      group: { $in: ['laboratorist', 'pharmacist', 'doctor', 'nurse', 'admin'] },
+    })
+      .select('firstname lastname login group branch_id')
+      .sort({ firstname: 1, lastname: 1 })
+      .lean();
+
+    const formatUser = (u, departmentLabel) => ({
+      _id: u._id,
+      name: `${u.firstname || ''} ${u.lastname || ''}`.trim() || u.login,
+      login: u.login,
+      role: u.group,
+      departmentLabel,
+    });
+
+    res.json({
+      success: true,
+      data: {
+        laboratory: users
+          .filter((u) => ['laboratorist', 'admin'].includes(u.group))
+          .map((u) => formatUser(u, 'Laboratory')),
+        radiology: users
+          .filter((u) => ['laboratorist', 'doctor', 'nurse', 'admin'].includes(u.group))
+          .map((u) => formatUser(u, 'Radiology')),
+        pharmacy: users
+          .filter((u) => ['pharmacist', 'admin'].includes(u.group))
+          .map((u) => formatUser(u, 'Pharmacy')),
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 exports.getStaffList = async (req, res) => {
   try {
     const meta = await guardStaff(req, res, 'view');

@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import api from '../api/axios';
+import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
 import {
   ShoppingBag,
@@ -9,11 +11,16 @@ import {
   RefreshCw,
   BedDouble,
   ClipboardList,
+  Bell,
 } from 'lucide-react';
 
 const Pharmacy = () => {
+  const { user } = useAuth();
+  const { socket } = useSocket();
   const [medicines, setMedicines] = useState([]);
   const [alerts, setAlerts] = useState(null);
+  const [incomingRx, setIncomingRx] = useState([]);
+  const [liveBanner, setLiveBanner] = useState('');
   const [adjustments, setAdjustments] = useState([]);
   const [admissions, setAdmissions] = useState([]);
   const [inpatientIssues, setInpatientIssues] = useState([]);
@@ -68,16 +75,17 @@ const Pharmacy = () => {
   const [issueItems, setIssueItems] = useState([]);
   const [issuingWard, setIssuingWard] = useState(false);
 
-  const fetchPharmacyData = async () => {
+  const fetchPharmacyData = useCallback(async () => {
     try {
       setLoading(true);
-      const [medRes, alertRes, pRes, adjRes, admRes, issRes] = await Promise.all([
+      const [medRes, alertRes, pRes, adjRes, admRes, issRes, pendingRxRes] = await Promise.all([
         api.get(`/medicines?q=${encodeURIComponent(search)}`),
         api.get('/medicines/alerts').catch(() => null),
         api.get('/patients?limit=100').catch(() => null),
         api.get('/medicines/adjustments').catch(() => null),
         api.get('/beds/admissions?status=admitted').catch(() => null),
         api.get('/pharmacy/issues').catch(() => null),
+        api.get('/pharmacy/prescription-lookup?dispense_status=pending').catch(() => null),
       ]);
       setMedicines(medRes.data.data || []);
       if (alertRes?.data?.success) setAlerts(alertRes.data);
@@ -85,16 +93,42 @@ const Pharmacy = () => {
       if (adjRes?.data?.data) setAdjustments(adjRes.data.data);
       if (admRes?.data?.data) setAdmissions(admRes.data.data);
       if (issRes?.data?.data) setInpatientIssues(issRes.data.data);
+      if (pendingRxRes?.data?.success) setIncomingRx(pendingRxRes.data.data || []);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [search]);
 
   useEffect(() => {
     fetchPharmacyData();
-  }, [search]);
+  }, [fetchPharmacyData]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onNewRx = (data) => {
+      setLiveBanner(
+        `New Pharmacy referral ${data?.rx_number || ''} for ${data?.patient_name || 'patient'} from ${data?.doctor_name || 'Doctor'}`
+      );
+      fetchPharmacyData();
+    };
+    const onRefresh = () => fetchPharmacyData();
+    socket.on('prescription:new', onNewRx);
+    socket.on('prescription:dispensed', onRefresh);
+    socket.on('pharmacy:low_stock', onRefresh);
+    socket.on('pharmacy:inpatient_issued', onRefresh);
+    socket.on('referral:received', (d) => {
+      if (d?.department === 'pharmacy') onNewRx(d);
+    });
+    return () => {
+      socket.off('prescription:new', onNewRx);
+      socket.off('prescription:dispensed', onRefresh);
+      socket.off('pharmacy:low_stock', onRefresh);
+      socket.off('pharmacy:inpatient_issued', onRefresh);
+      socket.off('referral:received');
+    };
+  }, [socket, fetchPharmacyData]);
 
   const handleAddMedSubmit = async (e) => {
     e.preventDefault();
@@ -369,6 +403,77 @@ const Pharmacy = () => {
         </div>
       </div>
 
+      {/* Live Referral Banner & Incoming Doctor Referrals Queue */}
+      {liveBanner && (
+        <div role="status" className="card" style={{ border: '1px solid #38bdf8', backgroundColor: '#f0f9ff', padding: '0.75rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#0369a1', fontWeight: 600 }}>
+            <Bell size={16} />
+            <span>{liveBanner}</span>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLiveBanner('')}>Dismiss</button>
+        </div>
+      )}
+
+      {incomingRx.length > 0 && (
+        <div className="card" style={{ borderLeft: '4px solid #16a34a' }}>
+          <div className="card-header">
+            <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <ClipboardList size={18} color="#16a34a" />
+              <span>Incoming Doctor Pharmacy Referrals ({incomingRx.length} Pending)</span>
+            </h2>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={fetchPharmacyData}>
+              <RefreshCw size={13} />
+              <span>Refresh</span>
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '0.75rem' }}>
+            {incomingRx.slice(0, 6).map((rx) => {
+              const isMine = String(rx.assigned_to?._id || rx.assigned_to || '') === String(user?._id || '');
+              return (
+                <div
+                  key={rx._id}
+                  style={{
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: '8px',
+                    border: `1px solid ${isMine ? '#16a34a' : '#e2e8f0'}`,
+                    backgroundColor: isMine ? '#f0fdf4' : '#ffffff',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                    <strong style={{ color: '#0284c7' }}>{rx.rx_number || rx._id.slice(-6)}</strong>
+                    {isMine ? (
+                      <span className="badge badge-success">Assigned to You</span>
+                    ) : rx.assigned_to_name ? (
+                      <span className="badge badge-info">To: {rx.assigned_to_name}</span>
+                    ) : (
+                      <span className="badge badge-warning">Open Queue</span>
+                    )}
+                  </div>
+                  <div style={{ fontWeight: 600, marginTop: '0.25rem' }}>
+                    {rx.patient?.name || rx.patient_name} <span style={{ color: '#64748b', fontSize: '0.78rem' }}>({rx.patient?.patient_id || ''})</span>
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: '0.15rem' }}>
+                    Referred by: {rx.doctor?.name || rx.doctor_name}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#334155', margin: '0.35rem 0 0.55rem' }}>
+                    {(rx.items || []).slice(0, 3).map((it) => it.medicine_name || it.name).join(', ')}
+                    {(rx.items || []).length > 3 ? ` +${rx.items.length - 3} more` : ''}
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => loadRxIntoPos(rx)}>
+                      Dispense in POS
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadRxIntoInpatientIssue(rx)}>
+                      Issue to Ward
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Low-stock & Near-Expiry Alert Strip */}
       {alerts && alerts.counts?.totalAlerts > 0 && (
         <div className="card" style={{ border: '1px solid #fed7aa', backgroundColor: '#fffbeb', padding: '0.9rem 1.15rem' }}>
@@ -550,6 +655,11 @@ const Pharmacy = () => {
                       <td>
                         <div style={{ fontWeight: 700, color: '#0284c7' }}>{rx.rx_number || rx._id.slice(-6)}</div>
                         <div style={{ fontSize: '0.76rem', color: '#64748b' }}>{rx.date}</div>
+                        {rx.assigned_to_name && (
+                          <span className="badge badge-info" style={{ fontSize: '0.68rem', marginTop: '2px' }}>
+                            {String(rx.assigned_to?._id || rx.assigned_to) === String(user?._id) ? 'Assigned to You' : rx.assigned_to_name}
+                          </span>
+                        )}
                       </td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{rx.patient?.name || rx.patient_name}</div>

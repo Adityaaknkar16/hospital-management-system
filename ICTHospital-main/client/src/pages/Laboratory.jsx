@@ -23,6 +23,7 @@ const Laboratory = () => {
   const [catalogue, setCatalogue] = useState([]);
   const [patients, setPatients] = useState([]);
   const [doctors, setDoctors] = useState([]);
+  const [labStaff, setLabStaff] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // New Order Modal
@@ -30,6 +31,7 @@ const Laboratory = () => {
   const [orderForm, setOrderForm] = useState({
     patient: '',
     doctor: '',
+    assigned_to: '',
     priority: 'routine',
     room_number: 'Lab Diagnostics - Room 108',
     slot_time: '9:00 AM - 5:00 PM',
@@ -55,16 +57,20 @@ const Laboratory = () => {
   const fetchLabData = async () => {
     try {
       setLoading(true);
-      const [ordersRes, catRes, pRes, dRes] = await Promise.all([
+      const [ordersRes, catRes, pRes, dRes, staffRes] = await Promise.all([
         api.get('/lab'),
         api.get('/lab/catalogue'),
         api.get('/patients?limit=100'),
         api.get('/doctors'),
+        api.get('/staff/department-assignable').catch(() => null),
       ]);
       setOrders(ordersRes.data.data || []);
       setCatalogue(catRes.data.data || []);
       setPatients(pRes.data.data || []);
       setDoctors(dRes.data.data || []);
+      if (staffRes?.data?.data?.laboratory) {
+        setLabStaff(staffRes.data.data.laboratory);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -83,10 +89,12 @@ const Laboratory = () => {
     socket.on('lab:new_order', refresh);
     socket.on('lab:status_changed', refresh);
     socket.on('lab:report_ready', refresh);
+    socket.on('referral:received', refresh);
     return () => {
       socket.off('lab:new_order', refresh);
       socket.off('lab:status_changed', refresh);
       socket.off('lab:report_ready', refresh);
+      socket.off('referral:received', refresh);
     };
   }, [socket]);
 
@@ -112,6 +120,7 @@ const Laboratory = () => {
       await api.post('/lab', {
         patient: orderForm.patient,
         doctor: orderForm.doctor,
+        assigned_to: orderForm.assigned_to || null,
         priority: orderForm.priority,
         room_number: orderForm.room_number,
         slot_time: orderForm.slot_time,
@@ -289,6 +298,14 @@ const Laboratory = () => {
                     <td>
                       <div style={{ fontWeight: 600 }}>{o.doctor?.name || o.doctor_name}</div>
                       <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{o.doctor?.department}</div>
+                      {o.assigned_to_name && (
+                        <span
+                          className={`badge ${String(o.assigned_to?._id || o.assigned_to) === String(user?._id) ? 'badge-primary' : 'badge-info'}`}
+                          style={{ fontSize: '0.68rem', marginTop: '2px' }}
+                        >
+                          {String(o.assigned_to?._id || o.assigned_to) === String(user?._id) ? '★ Assigned to You' : `Tech: ${o.assigned_to_name}`}
+                        </span>
+                      )}
                     </td>
                     <td>
                       {o.tests?.map((t, idx) => (
@@ -467,6 +484,22 @@ const Laboratory = () => {
                   onChange={(e) => setOrderForm({ ...orderForm, slot_time: e.target.value })}
                 />
               </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Appointed Lab Technician (Optional)</label>
+              <select
+                className="form-control"
+                value={orderForm.assigned_to}
+                onChange={(e) => setOrderForm({ ...orderForm, assigned_to: e.target.value })}
+              >
+                <option value="">-- Auto-Notify All Active Lab Technicians --</option>
+                {labStaff.map((s) => (
+                  <option key={s._id} value={s._id}>
+                    {s.name} ({s.role})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="form-group">

@@ -230,6 +230,9 @@ const OpdQueue = () => {
     socket.on('lab:report_ready', handleQueueUpdated);
     socket.on('radiology:new_order', handleQueueUpdated);
     socket.on('radiology:status_changed', handleQueueUpdated);
+    socket.on('prescription:new', handleQueueUpdated);
+    socket.on('prescription:dispensed', handleQueueUpdated);
+    socket.on('referral:received', handleQueueUpdated);
 
     return () => {
       socket.off('queue:updated', handleQueueUpdated);
@@ -239,6 +242,9 @@ const OpdQueue = () => {
       socket.off('lab:report_ready', handleQueueUpdated);
       socket.off('radiology:new_order', handleQueueUpdated);
       socket.off('radiology:status_changed', handleQueueUpdated);
+      socket.off('prescription:new', handleQueueUpdated);
+      socket.off('prescription:dispensed', handleQueueUpdated);
+      socket.off('referral:received', handleQueueUpdated);
     };
   }, [socket, soundEnabled]);
 
@@ -944,10 +950,10 @@ const OpdQueue = () => {
                       )}
                     </td>
                     <td>
-                      {(item.lab_summary?.orderCount || 0) === 0 && (item.radiology_summary?.orderCount || 0) === 0 ? (
+                      {(item.lab_summary?.orderCount || 0) === 0 && (item.radiology_summary?.orderCount || 0) === 0 && (item.prescription_summary?.orderCount || 0) === 0 ? (
                         <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>None</span>
                       ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '220px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '230px' }}>
                           {(item.lab_summary?.orderCount || 0) > 0 && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                               <Link
@@ -983,6 +989,15 @@ const OpdQueue = () => {
                               style={{ textDecoration: 'none', width: 'fit-content' }}
                             >
                               Rad ({item.radiology_summary.orderCount}): {item.radiology_summary.examNames.slice(0, 2).join(', ')}
+                            </Link>
+                          )}
+                          {(item.prescription_summary?.orderCount || 0) > 0 && (
+                            <Link
+                              to="/pharmacy"
+                              className={`badge ${item.prescription_summary.pendingCount > 0 ? 'badge-primary' : 'badge-success'}`}
+                              style={{ textDecoration: 'none', width: 'fit-content' }}
+                            >
+                              Rx ({item.prescription_summary.rxNumbers.join(', ') || item.prescription_summary.orderCount}): {item.prescription_summary.pendingCount > 0 ? 'Pharmacy Pending' : 'Dispensed'}
                             </Link>
                           )}
                         </div>

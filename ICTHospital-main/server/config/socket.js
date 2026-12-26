@@ -171,10 +171,49 @@ const notifyUser = async ({ userId, title, message, type = 'info', link = '', me
   }
 };
 
-const notifyRole = async ({ role, title, message, type = 'info', link = '', metadata = {} }) => {
+const notifyRole = async ({ role, excludeUserId = null, title, message, type = 'info', link = '', metadata = {} }) => {
   try {
     const validTypes = ['info', 'warning', 'urgent', 'clinical', 'billing', 'queue', 'admission'];
     const safeType = validTypes.includes(type) ? type : 'info';
+
+    const users = await User.find({ group: role, active: true }).select('_id');
+    const excluded = excludeUserId ? String(excludeUserId) : '';
+    const targetUsers = (Array.isArray(users) ? users : []).filter((u) => String(u._id) !== excluded);
+
+    if (targetUsers.length > 0) {
+      const records = targetUsers.map((u) => ({
+        recipient: u._id,
+        role: null,
+        title,
+        message,
+        type: safeType,
+        link,
+        metadata,
+      }));
+      const inserted = await Notification.insertMany(records, { ordered: false });
+      const docs = Array.isArray(inserted) && inserted.length > 0 ? inserted : records;
+
+      if (io) {
+        docs.forEach((doc) => {
+          emitToUser(doc.recipient, 'notification:new', {
+            _id: doc._id,
+            title: doc.title,
+            message: doc.message,
+            type: doc.type,
+            link: doc.link,
+            metadata: doc.metadata,
+            createdAt: doc.createdAt || new Date(),
+            read: false,
+          });
+        });
+      }
+
+      const push = getPushService();
+      if (push) {
+        push.sendPushToUsers(targetUsers.map((u) => u._id), { title, message, link, type: safeType }).catch(() => {});
+      }
+      return docs;
+    }
 
     if (io) {
       emitToRole(role, 'notification:new', {
@@ -187,27 +226,10 @@ const notifyRole = async ({ role, title, message, type = 'info', link = '', meta
         createdAt: new Date(),
       });
     }
-
-    const users = await User.find({ group: role, active: true }).select('_id');
-    if (users.length > 0) {
-      const records = users.map((u) => ({
-        recipient: u._id,
-        role,
-        title,
-        message,
-        type: safeType,
-        link,
-        metadata,
-      }));
-      await Notification.insertMany(records, { ordered: false });
-
-      const push = getPushService();
-      if (push) {
-        push.sendPushToUsers(users.map((u) => u._id), { title, message, link, type: safeType }).catch(() => {});
-      }
-    }
+    return [];
   } catch (error) {
     console.error(`Error emitting role notification for ${role}:`, error.message);
+    return [];
   }
 };
 
