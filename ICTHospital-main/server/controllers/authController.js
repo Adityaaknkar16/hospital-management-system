@@ -5,6 +5,7 @@ const RolePermission = require('../models/RolePermission');
 const { DEFAULT_ROLE_PERMISSIONS } = require('../config/permissions');
 const { getJwtSecret } = require('../config/jwt');
 const { buildPatientEmailFilter } = require('../utils/patientSearch');
+const { withTransaction } = require('../utils/transaction');
 
 const generateToken = (id) => {
   return jwt.sign({ id }, getJwtSecret(), {
@@ -68,64 +69,109 @@ exports.login = async (req, res) => {
 exports.registerPatient = async (req, res) => {
   try {
     const {
-      firstname,
+      firstname = '',
       lastname = '',
+      name = '',
+      login: preferredLogin = '',
       email,
       phone = '',
       password,
       existing_patient_id = '',
       sex = 'Other',
       birthdate,
+      age,
       bloodgroup = 'O+',
       address = '',
-    } = req.body;
+    } = req.body || {};
 
-    if (!firstname || !email || !password) {
-      return res.status(400).json({ success: false, message: 'First name, email and password are required' });
-    }
-
-    const existingUser = await User.findOne({ email: email.trim().toLowerCase() });
-    if (existingUser) {
-      return res.status(400).json({ success: false, message: 'An account with this email already exists' });
-    }
-
-    // Try linking with existing clinical patient record or create one
-    let patient = null;
-    if (existing_patient_id) {
-      patient = await Patient.findOne({ patient_id: existing_patient_id.trim() });
-    }
-    if (!patient) {
-      const emailFilter = buildPatientEmailFilter(email);
-      if (emailFilter) {
-        patient = await Patient.findOne(emailFilter);
+    let resolvedFirst = String(firstname || '').trim();
+    let resolvedLast = String(lastname || '').trim();
+    if (!resolvedFirst && name && String(name).trim()) {
+      const parts = String(name).trim().split(/\s+/);
+      resolvedFirst = parts[0] || '';
+      if (!resolvedLast && parts.length > 1) {
+        resolvedLast = parts.slice(1).join(' ');
       }
     }
 
-    if (!patient) {
-      patient = await Patient.create({
-        name: `${firstname} ${lastname}`.trim(),
-        email: email.trim().toLowerCase(),
-        phone,
-        sex,
-        birthdate: birthdate ? new Date(birthdate) : null,
-        bloodgroup,
-        address,
-        patient_type: 'General',
-      });
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const rawPassword = String(password || '');
+
+    if (!resolvedFirst || !normalizedEmail || !rawPassword) {
+      return res.status(400).json({ success: false, message: 'Full name, email and password are required' });
+    }
+    if (rawPassword.length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
     }
 
-    // Create Patient User Login
-    const loginUsername = email.split('@')[0] + Math.floor(10 + Math.random() * 90);
-    const user = await User.create({
-      firstname,
-      lastname,
-      login: loginUsername,
-      email: email.trim().toLowerCase(),
-      password,
-      group: 'patient',
-      patient_id: patient._id,
-      patient_code: patient.patient_id,
-      phone,
+    let loginUsername = String(preferredLogin || '').trim();
+    if (!loginUsername) {
+      loginUsername = normalizedEmail.split('@')[0] + Math.floor(10 + Math.random() * 90);
+    }
+
+    const existingUser = await User.findOne({
+      $or: [{ email: normalizedEmail }, { login: loginUsername }],
+    });
+    if (existingUser) {
+      const msg =
+        existingUser.email === normalizedEmail
+          ? 'An account with this email already exists'
+          : 'This portal username is already taken';
+      return res.status(409).json({ success: false, message: msg });
+    }
+
+    const { patient, user } = await withTransaction(async (session) => {
+      let matchedPatient = null;
+      if (existing_patient_id) {
+        matchedPatient = await Patient.findOne({ patient_id: String(existing_patient_id).trim() }).session(session || null);
+      }
+      if (!matchedPatient) {
+        const emailFilter = buildPatientEmailFilter(normalizedEmail);
+        if (emailFilter) {
+          matchedPatient = await Patient.findOne(emailFilter).session(session || null);
+        }
+      }
+
+      if (!matchedPatient) {
+        const numericAge = age !== undefined && age !== '' && Number.isFinite(Number(age)) ? Number(age) : 0;
+        const [createdPatient] = await Patient.create(
+          [
+            {
+              name: [resolvedFirst, resolvedLast].filter(Boolean).join(' '),
+              email: normalizedEmail,
+              phone: String(phone || '').trim(),
+              sex,
+              birthdate: birthdate ? new Date(birthdate) : null,
+              age: numericAge,
+              bloodgroup,
+              address,
+              patient_type: 'General',
+              how_added: 'self registration',
+            },
+          ],
+          session ? { session } : undefined
+        );
+        matchedPatient = createdPatient;
+      }
+
+      const [createdUser] = await User.create(
+        [
+          {
+            firstname: resolvedFirst,
+            lastname: resolvedLast,
+            login: loginUsername,
+            email: normalizedEmail,
+            password: rawPassword,
+            group: 'patient',
+            patient_id: matchedPatient._id,
+            patient_code: matchedPatient.patient_id,
+            phone: String(phone || '').trim(),
+          },
+        ],
+        session ? { session } : undefined
+      );
+
+      return { patient: matchedPatient, user: createdUser };
     });
 
     const token = generateToken(user._id);
@@ -148,7 +194,7 @@ exports.registerPatient = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 };
 

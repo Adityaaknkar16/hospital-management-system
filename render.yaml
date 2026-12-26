@@ -21,6 +21,8 @@ services:
         sync: false
       - key: ALLOW_VERCEL_PREVIEWS
         value: "true"
+      - key: AUTO_SEED_ON_EMPTY
+        value: "true"
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY

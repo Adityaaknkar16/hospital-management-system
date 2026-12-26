@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 require('dotenv').config();
+const mongoose = require('mongoose');
 const http = require('http');
 const express = require('express');
 const cors = require('cors');
@@ -14,9 +15,14 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 const httpServer = http.createServer(app);
 
-// Connect to Database
+// Connect to Database & optionally bootstrap demo accounts if DB is completely empty
 if (process.env.NODE_ENV !== 'test') {
-  connectDB();
+  connectDB().then(async () => {
+    if (process.env.AUTO_SEED_ON_EMPTY !== 'false') {
+      const { ensureDatabaseSeeded } = require('./seed/demoSeeder');
+      await ensureDatabaseSeeded();
+    }
+  });
 }
 
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
@@ -66,6 +72,8 @@ app.get('/api/health', (req, res) => {
     status: 'online',
     app: 'ICTHospital MERN Edition',
     realtime: 'Socket.IO Active',
+    dbConnected: mongoose.connection.readyState === 1,
+    encryptionConfigured: Boolean((process.env.ENCRYPTION_KEY || '').trim()),
     timestamp: new Date(),
   });
 });

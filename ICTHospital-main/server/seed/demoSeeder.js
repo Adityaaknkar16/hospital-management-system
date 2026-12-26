@@ -44,10 +44,14 @@ const PharmacyIssue = require('../models/PharmacyIssue');
 const { calculateSharesForInvoice } = require('../services/shareCalculator');
 const { DEFAULT_ROLE_PERMISSIONS } = require('../config/permissions');
 
-const seedDemoData = async () => {
+const seedDemoData = async ({ manageConnection = true, exitOnDone = true } = {}) => {
   try {
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/icthospital');
-    console.log('Connected to MongoDB. Clearing existing demo collections...');
+    if (manageConnection) {
+      await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/icthospital');
+      console.log('Connected to MongoDB. Clearing existing demo collections...');
+    } else {
+      console.log('[Bootstrap] Initializing empty database with demo hospital dataset...');
+    }
 
     await Promise.all([
       User.deleteMany({}),
@@ -675,12 +679,43 @@ const seedDemoData = async () => {
     console.log('  - Laboratorist:  laboratorist / password123');
     console.log('===========================================================');
 
-    process.exit(0);
+    if (exitOnDone) {
+      process.exit(0);
+    }
   } catch (error) {
     console.error('Seeding failed:', error);
-    process.exit(1);
+    if (exitOnDone) {
+      process.exit(1);
+    }
+    throw error;
   }
 };
 
-seedDemoData();
+let seedLock = null;
+const ensureDatabaseSeeded = async () => {
+  if (seedLock) return seedLock;
+  seedLock = (async () => {
+    try {
+      const existingUsers = await User.countDocuments();
+      if (existingUsers > 0) return { seeded: false, reason: 'already_populated' };
+      if (!String(process.env.ENCRYPTION_KEY || '').trim()) {
+        console.warn('[Bootstrap] Skipping auto-seed: ENCRYPTION_KEY env variable is not set yet.');
+        return { seeded: false, reason: 'missing_encryption_key' };
+      }
+      await seedDemoData({ manageConnection: false, exitOnDone: false });
+      console.warn('[Bootstrap] Demo accounts seeded on empty database. Change default passwords after login!');
+      return { seeded: true };
+    } catch (err) {
+      console.error('[Bootstrap] Auto-seed check failed:', err.message);
+      return { seeded: false, error: err.message };
+    }
+  })();
+  return seedLock;
+};
+
+if (require.main === module) {
+  seedDemoData({ manageConnection: true, exitOnDone: true });
+}
+
+module.exports = { seedDemoData, ensureDatabaseSeeded };
 
