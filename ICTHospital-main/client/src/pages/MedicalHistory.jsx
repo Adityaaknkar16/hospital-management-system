@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { ShieldAlert, Plus, Edit, Trash2, Search } from 'lucide-react';
 
@@ -61,7 +61,13 @@ const MedicalHistory = () => {
   };
 
   const handleDelete = async (id, title) => {
-    if (!window.confirm(`Delete history entry "${title}"?`)) return;
+    const ok = await confirmAction({
+      title: 'Delete Medical History Entry',
+      message: `Delete history entry "${title}"?`,
+      confirmText: 'Delete Entry',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/history/${id}`);
       fetchHistory();

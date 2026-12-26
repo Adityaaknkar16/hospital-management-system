@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { useAuth } from '../context/AuthContext';
 import { Handshake, Plus, CheckCircle, DollarSign, Trash2, Users } from 'lucide-react';
@@ -102,7 +102,13 @@ const DoctorShare = () => {
   };
 
   const handleDeletePolicy = async (id) => {
-    if (!window.confirm('Delete this share policy?')) return;
+    const ok = await confirmAction({
+      title: 'Delete Share Policy',
+      message: 'Delete this share policy?',
+      confirmText: 'Delete Policy',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/doctor-share/policies/${id}`);
       fetchPolicies();

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Plus, Calendar, Edit, Trash2, Clock } from 'lucide-react';
 
@@ -99,7 +99,13 @@ const Doctors = () => {
   };
 
   const handleDelete = async (id) => {
-    if (window.confirm('Are you sure you want to remove this doctor from the registry?')) {
+    const ok = await confirmAction({
+      title: 'Remove Doctor',
+      message: 'Are you sure you want to remove this doctor from the registry?',
+      confirmText: 'Remove Doctor',
+      variant: 'danger',
+    });
+    if (ok) {
       try {
         await api.delete(`/doctors/${id}`);
         fetchDoctors();

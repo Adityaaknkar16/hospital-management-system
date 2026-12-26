@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
 import { Calendar, Plus, Clock, User, CheckCircle, XCircle, Video } from 'lucide-react';
@@ -123,7 +123,13 @@ const Appointments = () => {
   };
 
   const handleCancel = async (id) => {
-    if (window.confirm('Are you sure you want to cancel this appointment slot?')) {
+    const ok = await confirmAction({
+      title: 'Cancel Appointment',
+      message: 'Are you sure you want to cancel this appointment slot?',
+      confirmText: 'Cancel Slot',
+      variant: 'danger',
+    });
+    if (ok) {
       try {
         await api.delete(`/appointments/${id}`);
         fetchAppointments();

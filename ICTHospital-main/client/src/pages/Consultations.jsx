@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios';
-import { popupApiError, notifyWarning } from '../utils/actionPopup';
+import { popupApiError, notifyWarning, confirmAction } from '../utils/actionPopup';
 import { useSocket } from '../context/SocketContext';
 import { openAuthenticatedReportFile } from '../utils/blobFile';
 import {
@@ -264,7 +264,13 @@ const Consultations = () => {
   };
 
   const handleDeleteTemplate = async (tplId) => {
-    if (!window.confirm('Delete this consultation template?')) return;
+    const ok = await confirmAction({
+      title: 'Delete Consultation Template',
+      message: 'Delete this consultation template?',
+      confirmText: 'Delete Template',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/consultations/templates/${tplId}`);
       fetchVisit(appointmentId);
@@ -505,8 +511,12 @@ const Consultations = () => {
       </div>
 
       {statusMessage && (
-        <div role="status" aria-live="polite" className="no-print" style={{ background: '#dcfce7', color: '#15803d', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '1rem', fontWeight: 600 }}>
-          {statusMessage}
+        <div role="status" aria-live="polite" className="ui-alert ui-alert--success no-print">
+          <div className="ui-alert-content">
+            <CheckCircle size={17} aria-hidden="true" />
+            <span>{statusMessage}</span>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setStatusMessage('')}>Dismiss</button>
         </div>
       )}
 

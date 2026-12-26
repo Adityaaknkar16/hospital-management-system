@@ -1,4 +1,5 @@
 const listeners = new Set();
+const confirmListeners = new Set();
 const recentKeys = new Map();
 
 const DEDUPE_MS = 500;
@@ -20,7 +21,6 @@ export const emitPopup = ({
   }
   recentKeys.set(key, now);
 
-  // Prune old dedupe keys periodically
   if (recentKeys.size > 40) {
     for (const [k, t] of recentKeys.entries()) {
       if (now - t > 2000) recentKeys.delete(k);
@@ -63,7 +63,7 @@ export const notifySuccess = (message, title = 'Action Successful') =>
 export const notifyError = (message, title = 'Action Failed') =>
   emitPopup({ variant: 'error', title, message });
 
-export const notifyWarning = (message, title = 'Validation / Warning') =>
+export const notifyWarning = (message, title = 'Attention Required') =>
   emitPopup({ variant: 'warning', title, message });
 
 export const notifyInfo = (message, title = 'Notice') =>
@@ -83,4 +83,34 @@ export const subscribePopups = (listener) => {
   if (typeof listener !== 'function') return () => {};
   listeners.add(listener);
   return () => listeners.delete(listener);
+};
+
+export const confirmAction = ({
+  title = 'Confirm Action',
+  message = 'Are you sure you want to proceed?',
+  confirmText = 'Confirm',
+  cancelText = 'Cancel',
+  variant = 'danger',
+} = {}) =>
+  new Promise((resolve) => {
+    if (confirmListeners.size === 0) {
+      resolve(false);
+      return;
+    }
+    const request = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      title: String(title || 'Confirm Action'),
+      message: String(message || 'Are you sure you want to proceed?'),
+      confirmText: String(confirmText || 'Confirm'),
+      cancelText: String(cancelText || 'Cancel'),
+      variant: ['danger', 'warning', 'primary'].includes(variant) ? variant : 'danger',
+      resolve,
+    };
+    confirmListeners.forEach((cb) => cb(request));
+  });
+
+export const subscribeConfirm = (listener) => {
+  if (typeof listener !== 'function') return () => {};
+  confirmListeners.add(listener);
+  return () => confirmListeners.delete(listener);
 };

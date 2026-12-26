@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Send, FileText, List, Plus, Trash2 } from 'lucide-react';
 
@@ -51,7 +51,13 @@ const Communications = () => {
   };
 
   const handleDeleteTpl = async (id) => {
-    if (!window.confirm('Delete this message template?')) return;
+    const ok = await confirmAction({
+      title: 'Delete Message Template',
+      message: 'Delete this message template?',
+      confirmText: 'Delete Template',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/messages/templates/${id}`);
       fetchAll();

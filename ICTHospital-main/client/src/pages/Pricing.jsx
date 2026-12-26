@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Tags, Plus, Save, Download, Copy, Percent, RotateCcw, Package, Trash2 } from 'lucide-react';
 
@@ -120,7 +120,14 @@ const Pricing = () => {
   };
 
   const handleReset = async () => {
-    if (!selectedTypeId || !window.confirm('Reset overrides back to service list prices?')) return;
+    if (!selectedTypeId) return;
+    const ok = await confirmAction({
+      title: 'Reset Price Overrides',
+      message: 'Reset overrides back to service list prices?',
+      confirmText: 'Reset Prices',
+      variant: 'warning',
+    });
+    if (!ok) return;
     try {
       await api.post('/pricing/reset', { type: selectedTypeId, setting: 'both' });
       fetchMatrix(selectedTypeId);
@@ -164,7 +171,13 @@ const Pricing = () => {
   };
 
   const handleDeleteType = async (t) => {
-    if (!window.confirm(`Delete or deactivate ${t.name}?`)) return;
+    const ok = await confirmAction({
+      title: 'Delete Patient Type',
+      message: `Delete or deactivate "${t.name}"?`,
+      confirmText: 'Delete / Deactivate',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/pricing/types/${t._id}`);
       fetchTypes();

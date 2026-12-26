@@ -253,18 +253,7 @@ const Layout = () => {
             <div
               role="region"
               aria-label="Live Referral Alerts"
-              className="no-print"
-              style={{
-                position: 'fixed',
-                bottom: '1.25rem',
-                right: '1.25rem',
-                zIndex: 1200,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.6rem',
-                maxWidth: '370px',
-                width: '90vw',
-              }}
+              className="referral-toast-region no-print"
             >
               {toastAlerts.map((t) => {
                 const isAppointed = Boolean(t.metadata?.appointed);
@@ -272,33 +261,31 @@ const Layout = () => {
                   <div
                     key={t.toastKey}
                     role="alert"
-                    style={{
-                      backgroundColor: '#ffffff',
-                      border: `1px solid ${isAppointed ? '#0284c7' : '#cbd5e1'}`,
-                      borderLeft: `4px solid ${isAppointed ? '#0284c7' : '#16a34a'}`,
-                      borderRadius: '10px',
-                      padding: '0.8rem 0.95rem',
-                      boxShadow: '0 12px 28px -8px rgba(15, 23, 42, 0.22)',
-                    }}
+                    className={`referral-toast-card${isAppointed ? ' is-appointed' : ''}`}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.86rem', color: '#0f172a' }}>
-                        <Bell size={15} color={isAppointed ? '#0284c7' : '#16a34a'} />
+                    <div className="referral-toast-head">
+                      <div className="referral-toast-title">
+                        <span className="action-toast-icon-badge" style={{ width: '28px', height: '28px', backgroundColor: isAppointed ? '#e0f2fe' : '#dcfce7' }}>
+                          <Bell size={14} color={isAppointed ? '#0284c7' : '#16a34a'} aria-hidden="true" />
+                        </span>
                         <span>{t.title}</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => dismissToast(t.toastKey)}
                         aria-label="Dismiss alert"
-                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b', padding: 0 }}
+                        className="action-toast-close"
                       >
-                        <X size={15} />
+                        <X size={15} aria-hidden="true" />
                       </button>
                     </div>
-                    <p style={{ margin: '0.35rem 0 0.55rem', fontSize: '0.8rem', color: '#334155', lineHeight: 1.4 }}>
+                    <p className="referral-toast-body">
                       {t.message}
                     </p>
-                    <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                    <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className={`badge ${isAppointed ? 'badge-primary' : 'badge-success'}`}>
+                        {isAppointed ? 'Appointed to You' : t.metadata?.department || 'Department Alert'}
+                      </span>
                       {t.link && (
                         <button
                           type="button"

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
-import { Contact, Plus, Edit, Trash2, Search } from 'lucide-react';
+import { Contact, Plus, Edit, Trash2, Search, AlertCircle } from 'lucide-react';
 
 const STAFF_TABS = [
   { key: 'nurse', label: 'Nurses' },
@@ -78,7 +78,13 @@ const Staff = () => {
   };
 
   const handleDelete = async (id, name) => {
-    if (!window.confirm(`Remove ${name}?`)) return;
+    const ok = await confirmAction({
+      title: 'Remove Staff Member',
+      message: `Remove ${name} from the directory?`,
+      confirmText: 'Remove Staff',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/staff/${activeType}/${id}`);
       fetchStaff();
@@ -127,8 +133,11 @@ const Staff = () => {
       </div>
 
       {errorMsg && (
-        <div role="alert" style={{ background: '#fee2e2', color: '#dc2626', padding: '0.85rem', borderRadius: '8px', marginBottom: '1rem' }}>
-          {errorMsg}
+        <div role="alert" className="ui-alert ui-alert--danger">
+          <div className="ui-alert-content">
+            <AlertCircle size={17} aria-hidden="true" />
+            <span>{errorMsg}</span>
+          </div>
         </div>
       )}
 

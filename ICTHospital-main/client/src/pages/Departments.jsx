@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Building2, Plus, Edit, Trash2, Sparkles } from 'lucide-react';
 
@@ -48,7 +48,13 @@ const Departments = () => {
   };
 
   const handleDelete = async (dept) => {
-    if (!window.confirm(`Delete department ${dept.name}?`)) return;
+    const ok = await confirmAction({
+      title: 'Delete Department',
+      message: `Delete department "${dept.name}"?`,
+      confirmText: 'Delete Department',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/departments/${dept._id}`);
       fetchAll();

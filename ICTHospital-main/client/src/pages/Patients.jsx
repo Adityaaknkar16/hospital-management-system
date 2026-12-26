@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
-import { popupApiError, notifyError } from '../utils/actionPopup';
+import { popupApiError, notifyError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Search, UserPlus, Eye, Edit, Trash2, Camera, Upload } from 'lucide-react';
 
@@ -185,7 +185,12 @@ const Patients = () => {
       await savePatient(formData);
     } catch (err) {
       if (err.response?.status === 409 && err.response?.data?.duplicatePhone) {
-        const proceed = window.confirm(`${err.response.data.message}\n\nProceed and share this phone number?`);
+        const proceed = await confirmAction({
+          title: 'Phone Number Already Exists',
+          message: `${err.response.data.message}\n\nProceed and share this phone number?`,
+          confirmText: 'Proceed & Share',
+          variant: 'warning',
+        });
         if (proceed) {
           try {
             await savePatient({ ...formData, allow_same_phone: true });
@@ -202,7 +207,13 @@ const Patients = () => {
   };
 
   const handleDelete = async (id) => {
-    if (window.confirm('Are you sure you want to delete this patient record?')) {
+    const ok = await confirmAction({
+      title: 'Delete Patient Record',
+      message: 'Are you sure you want to delete this patient record?',
+      confirmText: 'Delete Patient',
+      variant: 'danger',
+    });
+    if (ok) {
       try {
         await api.delete(`/patients/${id}`);
         fetchPatients(search);

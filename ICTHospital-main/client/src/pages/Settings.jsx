@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
-import { popupApiError } from '../utils/actionPopup';
+import { popupApiError, confirmAction } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Plus, Save, Building2, CreditCard, Trash2, CheckCircle, XCircle, Users } from 'lucide-react';
 
@@ -178,7 +178,13 @@ const Settings = () => {
   };
 
   const handleDeleteGateway = async (gw) => {
-    if (!window.confirm(`Remove gateway ${gw.name}?`)) return;
+    const ok = await confirmAction({
+      title: 'Remove Payment Gateway',
+      message: `Remove gateway "${gw.name}"?`,
+      confirmText: 'Remove Gateway',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/gateways/${gw._id}`);
       fetchData();

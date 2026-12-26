@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api/axios';
-import { popupApiError } from '../../utils/actionPopup';
+import { popupApiError, confirmAction } from '../../utils/actionPopup';
 import { useSocket } from '../../context/SocketContext';
 import {
   Calendar,
@@ -55,7 +55,13 @@ const MyBookings = () => {
   }, [socket]);
 
   const handleCancel = async (id) => {
-    if (!window.confirm('Are you sure you want to cancel this appointment?')) return;
+    const ok = await confirmAction({
+      title: 'Cancel Appointment',
+      message: 'Are you sure you want to cancel this appointment?',
+      confirmText: 'Cancel Appointment',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.put(`/portal/my-bookings/${id}/cancel`);
       fetchBookings();

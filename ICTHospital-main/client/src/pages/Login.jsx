@@ -134,16 +134,20 @@ const Login = () => {
         </div>
 
         {error && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#fee2e2', color: '#dc2626', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.85rem' }}>
-            <AlertCircle size={18} />
-            <span>{error}</span>
+          <div role="alert" className="ui-alert ui-alert--danger">
+            <div className="ui-alert-content">
+              <AlertCircle size={18} aria-hidden="true" />
+              <span>{error}</span>
+            </div>
           </div>
         )}
 
         {successMsg && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#dcfce7', color: '#15803d', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.85rem' }}>
-            <CheckCircle size={18} />
-            <span>{successMsg}</span>
+          <div role="status" className="ui-alert ui-alert--success">
+            <div className="ui-alert-content">
+              <CheckCircle size={18} aria-hidden="true" />
+              <span>{successMsg}</span>
+            </div>
           </div>
         )}
 

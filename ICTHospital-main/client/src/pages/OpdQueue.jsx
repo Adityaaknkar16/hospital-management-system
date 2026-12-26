@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
-import { popupApiError, notifyWarning } from '../utils/actionPopup';
+import { popupApiError, notifyWarning, confirmAction } from '../utils/actionPopup';
 import { openAuthenticatedReportFile } from '../utils/blobFile';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
@@ -326,7 +326,13 @@ const OpdQueue = () => {
   };
 
   const handleNoShow = async (id) => {
-    if (!window.confirm('Mark this patient as No-Show?')) return;
+    const ok = await confirmAction({
+      title: 'Mark Patient No-Show',
+      message: 'Mark this patient as No-Show?',
+      confirmText: 'Mark No-Show',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.post(`/opd/${id}/no-show`);
       fetchQueue();
@@ -408,7 +414,13 @@ const OpdQueue = () => {
   };
 
   const handleDeleteVisitFee = async (id) => {
-    if (!window.confirm('Remove this visit fee rule?')) return;
+    const ok = await confirmAction({
+      title: 'Remove Visit Fee Rule',
+      message: 'Remove this visit fee rule?',
+      confirmText: 'Remove Rule',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/opd/visit-fees/${id}`);
       fetchVisitFees();
@@ -722,22 +734,11 @@ const OpdQueue = () => {
       </div>
 
       {notice && (
-        <div
-          className="no-print"
-          role="status"
-          style={{
-            marginBottom: '1rem',
-            padding: '0.75rem 1rem',
-            borderRadius: '8px',
-            backgroundColor: '#ecfdf5',
-            border: '1px solid #a7f3d0',
-            color: '#065f46',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <span>{notice}</span>
+        <div className="ui-alert ui-alert--success no-print" role="status">
+          <div className="ui-alert-content">
+            <CheckCircle size={17} aria-hidden="true" />
+            <span>{notice}</span>
+          </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNotice('')}>Dismiss</button>
         </div>
       )}

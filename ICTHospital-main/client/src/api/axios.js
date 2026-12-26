@@ -66,7 +66,7 @@ api.interceptors.response.use(
       }
     }
 
-    if (!config.skipErrorToast) {
+    if (!config.skipErrorToast && !(status === 409 && error.response?.data?.duplicatePhone)) {
       let msg = error.response?.data?.message || '';
       if (!msg && error.response?.data instanceof Blob) {
         try {

@@ -403,9 +403,9 @@ const Pharmacy = () => {
 
       {/* Live Referral Banner & Incoming Doctor Referrals Queue */}
       {liveBanner && (
-        <div role="status" className="card" style={{ border: '1px solid #38bdf8', backgroundColor: '#f0f9ff', padding: '0.75rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#0369a1', fontWeight: 600 }}>
-            <Bell size={16} />
+        <div role="status" className="ui-alert ui-alert--info no-print">
+          <div className="ui-alert-content">
+            <Bell size={17} aria-hidden="true" />
             <span>{liveBanner}</span>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLiveBanner('')}>Dismiss</button>
@@ -474,21 +474,19 @@ const Pharmacy = () => {
 
       {/* Low-stock & Near-Expiry Alert Strip */}
       {alerts && alerts.counts?.totalAlerts > 0 && (
-        <div className="card" style={{ border: '1px solid #fed7aa', backgroundColor: '#fffbeb', padding: '0.9rem 1.15rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <AlertTriangle size={18} color="#d97706" />
-              <strong style={{ color: '#92400e' }}>Inventory Alerts:</strong>
-              <span className="badge badge-danger">Low Stock: {alerts.counts.lowStock}</span>
-              <span className="badge badge-danger">Out of Stock: {alerts.counts.outOfStock}</span>
-              <span className="badge badge-warning">Near Expiry ({alerts.expiryWindowDays}d): {alerts.counts.nearExpiry}</span>
-              <span className="badge badge-secondary">Expired: {alerts.counts.expired}</span>
-            </div>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={fetchPharmacyData}>
-              <RefreshCw size={13} />
-              <span>Refresh Alerts</span>
-            </button>
+        <div className="ui-alert ui-alert--warning no-print">
+          <div className="ui-alert-content" style={{ flexWrap: 'wrap' }}>
+            <AlertTriangle size={18} aria-hidden="true" />
+            <strong>Inventory Alerts:</strong>
+            <span className="badge badge-danger">Low Stock: {alerts.counts.lowStock}</span>
+            <span className="badge badge-danger">Out of Stock: {alerts.counts.outOfStock}</span>
+            <span className="badge badge-warning">Near Expiry ({alerts.expiryWindowDays}d): {alerts.counts.nearExpiry}</span>
+            <span className="badge badge-secondary">Expired: {alerts.counts.expired}</span>
           </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={fetchPharmacyData}>
+            <RefreshCw size={13} />
+            <span>Refresh Alerts</span>
+          </button>
         </div>
       )}
 
