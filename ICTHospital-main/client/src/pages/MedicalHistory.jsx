@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { ShieldAlert, Plus, Edit, Trash2, Search } from 'lucide-react';
 
@@ -37,7 +38,7 @@ const MedicalHistory = () => {
   };
 
   useEffect(() => {
-    api.get('/patients?limit=200').then((r) => setPatients(r.data.data || [])).catch(() => {});
+    api.get('/patients?limit=200', { skipErrorToast: true }).then((r) => setPatients(r.data.data || [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -55,7 +56,7 @@ const MedicalHistory = () => {
       setShowModal(false);
       fetchHistory();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving medical history');
+      popupApiError(err, 'Error saving medical history');
     }
   };
 
@@ -65,7 +66,7 @@ const MedicalHistory = () => {
       await api.delete(`/history/${id}`);
       fetchHistory();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error deleting entry');
+      popupApiError(err, 'Error deleting entry');
     }
   };
 

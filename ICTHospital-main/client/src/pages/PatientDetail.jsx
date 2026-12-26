@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import Code128Barcode from '../components/Code128Barcode';
 import { openAuthenticatedReportFile } from '../utils/blobFile';
@@ -56,7 +57,7 @@ const PatientDetail = () => {
       setHistoryForm({ title: '', category: 'Allergy', description: '' });
       fetchPatientData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error recording history');
+      popupApiError(err, 'Error recording history');
     }
   };
 
@@ -324,7 +325,7 @@ const PatientDetail = () => {
                               openAuthenticatedReportFile(
                                 lo.report_file_url || `/api/lab/${lo._id}/report-file`,
                                 lo.report_file?.original_name || `${lo.order_number}-report`
-                              ).catch((err) => alert(err.response?.data?.message || 'Unable to open report file'))
+                              ).catch((err) => popupApiError(err, 'Unable to open report file'))
                             }
                           >
                             <FileText size={14} />

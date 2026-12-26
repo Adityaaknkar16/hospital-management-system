@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError, notifyWarning } from '../utils/actionPopup';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
 import ModalDialog from '../components/ModalDialog';
@@ -62,7 +63,7 @@ const Laboratory = () => {
         api.get('/lab/catalogue'),
         api.get('/patients?limit=100'),
         api.get('/doctors'),
-        api.get('/staff/department-assignable').catch(() => null),
+        api.get('/staff/department-assignable', { skipErrorToast: true }).catch(() => null),
       ]);
       setOrders(ordersRes.data.data || []);
       setCatalogue(catRes.data.data || []);
@@ -101,7 +102,7 @@ const Laboratory = () => {
   const handleCreateOrder = async (e) => {
     e.preventDefault();
     if (!orderForm.selectedTests.length) {
-      alert('Please select at least one laboratory investigation.');
+      notifyWarning('Please select at least one laboratory investigation.');
       return;
     }
 
@@ -140,7 +141,7 @@ const Laboratory = () => {
       });
       fetchLabData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error ordering test');
+      popupApiError(err, 'Error ordering test');
     }
   };
 
@@ -149,7 +150,7 @@ const Laboratory = () => {
       await api.post(`/lab/${orderId}/sample-status`, { sample_status });
       fetchLabData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error updating sample status');
+      popupApiError(err, 'Error updating sample status');
     }
   };
 
@@ -173,7 +174,7 @@ const Laboratory = () => {
 
   const handleUploadReportFile = async () => {
     if (!activeOrder || !reportFile) {
-      alert('Please choose a PDF or image report file first.');
+      notifyWarning('Please choose a PDF or image report file first.');
       return;
     }
     const fd = new FormData();
@@ -187,9 +188,8 @@ const Laboratory = () => {
       setActiveOrder(res.data.data);
       setReportFile(null);
       fetchLabData();
-      alert(res.data.message || 'Lab report file uploaded safely.');
     } catch (err) {
-      alert(err.response?.data?.message || 'Error uploading report file');
+      popupApiError(err, 'Error uploading report file');
     } finally {
       setUploadingFile(false);
     }
@@ -214,7 +214,7 @@ const Laboratory = () => {
       setShowResultModal(false);
       fetchLabData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving lab results');
+      popupApiError(err, 'Error saving lab results');
     }
   };
 
@@ -227,7 +227,7 @@ const Laboratory = () => {
   const handleEmergencyOverrideSubmit = async (e) => {
     e.preventDefault();
     if (!overrideReason.trim()) {
-      alert('Clinical reason is mandatory.');
+      notifyWarning('Clinical reason is mandatory.');
       return;
     }
     setOverriding(true);
@@ -235,9 +235,8 @@ const Laboratory = () => {
       await api.post(`/lab/${overrideOrder._id}/emergency-override`, { reason: overrideReason.trim() });
       setShowOverrideModal(false);
       fetchLabData();
-      alert('Emergency clinical override authorized. Diagnostic report is now unlocked.');
     } catch (err) {
-      alert(err.response?.data?.message || 'Error executing clinical override');
+      popupApiError(err, 'Error executing clinical override');
     } finally {
       setOverriding(false);
     }
@@ -383,7 +382,7 @@ const Laboratory = () => {
                               openAuthenticatedReportFile(
                                 o.report_file_url || `/api/lab/${o._id}/report-file`,
                                 o.report_file?.original_name || `${o.order_number}-report`
-                              ).catch((err) => alert(err.response?.data?.message || 'Unable to open report file'))
+                              ).catch((err) => popupApiError(err, 'Unable to open report file'))
                             }
                           >
                             <FileText size={14} />
@@ -584,7 +583,7 @@ const Laboratory = () => {
                       openAuthenticatedReportFile(
                         activeOrder.report_file_url || `/api/lab/${activeOrder._id}/report-file`,
                         activeOrder.report_file.original_name
-                      ).catch((err) => alert(err.response?.data?.message || 'Unable to preview report'))
+                      ).catch((err) => popupApiError(err, 'Unable to preview report'))
                     }
                   >
                     Preview Uploaded File

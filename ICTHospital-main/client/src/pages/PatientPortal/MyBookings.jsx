@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api/axios';
+import { popupApiError } from '../../utils/actionPopup';
 import { useSocket } from '../../context/SocketContext';
 import {
   Calendar,
@@ -59,7 +60,7 @@ const MyBookings = () => {
       await api.put(`/portal/my-bookings/${id}/cancel`);
       fetchBookings();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error cancelling appointment');
+      popupApiError(err, 'Error cancelling appointment');
     }
   };
 

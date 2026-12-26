@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError, notifyWarning } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Receipt, Plus, DollarSign, Printer, Eye, Trash2 } from 'lucide-react';
 
@@ -150,7 +151,7 @@ const Invoices = () => {
       });
       fetchInvoices();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error creating invoice');
+      popupApiError(err, 'Error creating invoice');
     }
   };
 
@@ -165,7 +166,7 @@ const Invoices = () => {
   const handlePaySubmit = async (e) => {
     e.preventDefault();
     if (payMode === 'Write-off' && !payReference.trim()) {
-      alert('Please enter an authorization / reason reference for a Write-off settlement.');
+      notifyWarning('Please enter an authorization / reason reference for a Write-off settlement.');
       return;
     }
     try {
@@ -177,7 +178,7 @@ const Invoices = () => {
       setShowPayModal(false);
       fetchInvoices();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error recording payment');
+      popupApiError(err, 'Error recording payment');
     }
   };
 

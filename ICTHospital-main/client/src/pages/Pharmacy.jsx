@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from '../api/axios';
+import { popupApiError, notifyWarning } from '../utils/actionPopup';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
@@ -80,12 +81,12 @@ const Pharmacy = () => {
       setLoading(true);
       const [medRes, alertRes, pRes, adjRes, admRes, issRes, pendingRxRes] = await Promise.all([
         api.get(`/medicines?q=${encodeURIComponent(search)}`),
-        api.get('/medicines/alerts').catch(() => null),
-        api.get('/patients?limit=100').catch(() => null),
-        api.get('/medicines/adjustments').catch(() => null),
-        api.get('/beds/admissions?status=admitted').catch(() => null),
-        api.get('/pharmacy/issues').catch(() => null),
-        api.get('/pharmacy/prescription-lookup?dispense_status=pending').catch(() => null),
+        api.get('/medicines/alerts', { skipErrorToast: true }).catch(() => null),
+        api.get('/patients?limit=100', { skipErrorToast: true }).catch(() => null),
+        api.get('/medicines/adjustments', { skipErrorToast: true }).catch(() => null),
+        api.get('/beds/admissions?status=admitted', { skipErrorToast: true }).catch(() => null),
+        api.get('/pharmacy/issues', { skipErrorToast: true }).catch(() => null),
+        api.get('/pharmacy/prescription-lookup?dispense_status=pending', { skipErrorToast: true }).catch(() => null),
       ]);
       setMedicines(medRes.data.data || []);
       if (alertRes?.data?.success) setAlerts(alertRes.data);
@@ -149,7 +150,7 @@ const Pharmacy = () => {
       });
       fetchPharmacyData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error adding medicine');
+      popupApiError(err, 'Error adding medicine');
     }
   };
 
@@ -179,12 +180,11 @@ const Pharmacy = () => {
       } else {
         payload.quantity = Number(adjustForm.quantity);
       }
-      const res = await api.post(`/medicines/${adjustMed._id}/adjust`, payload);
-      alert(res.data.message);
+      await api.post(`/medicines/${adjustMed._id}/adjust`, payload);
       setAdjustMed(null);
       fetchPharmacyData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error applying stock adjustment');
+      popupApiError(err, 'Error applying stock adjustment');
     } finally {
       setAdjusting(false);
     }
@@ -197,7 +197,7 @@ const Pharmacy = () => {
       const res = await api.get(`/pharmacy/prescription-lookup?q=${encodeURIComponent(rxQuery.trim())}`);
       setRxResults(res.data.data || []);
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to search prescriptions');
+      popupApiError(err, 'Failed to search prescriptions');
     } finally {
       setSearchingRx(false);
     }
@@ -256,13 +256,13 @@ const Pharmacy = () => {
     const existing = posItems.find((i) => i.medicine === med._id);
     if (existing) {
       if (existing.quantity + 1 > med.quantity) {
-        alert(`Cannot exceed available inventory (${med.quantity})`);
+        notifyWarning(`Cannot exceed available inventory (${med.quantity})`);
         return;
       }
       setPosItems(posItems.map((i) => (i.medicine === med._id ? { ...i, quantity: i.quantity + 1 } : i)));
     } else {
       if (med.quantity < 1) {
-        alert('Item is completely out of stock');
+        notifyWarning('Item is completely out of stock');
         return;
       }
       setPosItems([
@@ -282,7 +282,7 @@ const Pharmacy = () => {
     const item = posItems.find((i) => i.medicine === medId);
     if (!item) return;
     if (qty > item.max_qty) {
-      alert(`Max available stock is ${item.max_qty}`);
+      notifyWarning(`Max available stock is ${item.max_qty}`);
       return;
     }
     if (qty <= 0) {
@@ -299,7 +299,7 @@ const Pharmacy = () => {
   const handleDispenseSubmit = async (e) => {
     e.preventDefault();
     if (!posItems.length) {
-      alert('Cart is empty. Add drugs to dispense.');
+      notifyWarning('Cart is empty. Add drugs to dispense.');
       return;
     }
     try {
@@ -313,7 +313,6 @@ const Pharmacy = () => {
         payment_mode: posMode,
       });
 
-      alert('Pharmacy sale completed & stock deducted!');
       setPosItems([]);
       setLinkedPrescription(null);
       setPosReceived(0);
@@ -321,7 +320,7 @@ const Pharmacy = () => {
       fetchPharmacyData();
       setActiveTab('inventory');
     } catch (err) {
-      alert(err.response?.data?.message || 'Error processing sale');
+      popupApiError(err, 'Error processing sale');
     }
   };
 
@@ -350,28 +349,27 @@ const Pharmacy = () => {
   const handleIssueToWardSubmit = async (e) => {
     e.preventDefault();
     if (!issueAdmissionId) {
-      alert('Select an active admission.');
+      notifyWarning('Select an active admission.');
       return;
     }
     if (!issueItems.length) {
-      alert('Add at least one medicine to issue.');
+      notifyWarning('Add at least one medicine to issue.');
       return;
     }
     setIssuingWard(true);
     try {
-      const res = await api.post('/pharmacy/issues', {
+      await api.post('/pharmacy/issues', {
         admission_id: issueAdmissionId,
         prescription_id: linkedPrescription?._id || null,
         items: issueItems,
         notes: issueNotes,
       });
-      alert(res.data.message);
       setIssueItems([]);
       setIssueNotes('');
       setLinkedPrescription(null);
       fetchPharmacyData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error issuing ward medication');
+      popupApiError(err, 'Error issuing ward medication');
     } finally {
       setIssuingWard(false);
     }

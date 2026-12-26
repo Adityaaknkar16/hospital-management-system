@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Send, FileText, List, Plus, Trash2 } from 'lucide-react';
 
@@ -29,12 +30,11 @@ const Communications = () => {
   const handleSend = async (e) => {
     e.preventDefault();
     try {
-      const res = await api.post('/messages/send', sendForm);
-      alert(res.data.message);
+      await api.post('/messages/send', sendForm);
       setSendForm({ ...sendForm, message: '' });
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error sending broadcast');
+      popupApiError(err, 'Error sending broadcast');
     }
   };
 
@@ -46,7 +46,7 @@ const Communications = () => {
       setTplForm({ name: '', channel: 'sms', description: '' });
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving template');
+      popupApiError(err, 'Error saving template');
     }
   };
 
@@ -56,7 +56,7 @@ const Communications = () => {
       await api.delete(`/messages/templates/${id}`);
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error deleting template');
+      popupApiError(err, 'Error deleting template');
     }
   };
 
@@ -65,7 +65,7 @@ const Communications = () => {
       await api.delete(`/messages/logs/${id}`);
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error deleting log');
+      popupApiError(err, 'Error deleting log');
     }
   };
 

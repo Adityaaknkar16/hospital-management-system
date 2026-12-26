@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Tags, Plus, Save, Download, Copy, Percent, RotateCcw, Package, Trash2 } from 'lucide-react';
 
@@ -91,44 +92,40 @@ const Pricing = () => {
         opd_price: vals.opd_price,
         ipd_price: vals.ipd_price,
       }));
-      const res = await api.post('/pricing', { type: selectedTypeId, rows });
-      alert(res.data.message);
+      await api.post('/pricing', { type: selectedTypeId, rows });
       fetchMatrix(selectedTypeId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving price list');
+      popupApiError(err, 'Error saving price list');
     }
   };
 
   const handleCopy = async () => {
     if (!copyFrom || !selectedTypeId) return;
     try {
-      const res = await api.post('/pricing/copy', { from: copyFrom, to: selectedTypeId });
-      alert(res.data.message);
+      await api.post('/pricing/copy', { from: copyFrom, to: selectedTypeId });
       fetchMatrix(selectedTypeId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Copy failed');
+      popupApiError(err, 'Copy failed');
     }
   };
 
   const handleAdjust = async () => {
     if (!selectedTypeId) return;
     try {
-      const res = await api.post('/pricing/adjust', { type: selectedTypeId, ...adjustForm });
-      alert(res.data.message);
+      await api.post('/pricing/adjust', { type: selectedTypeId, ...adjustForm });
       fetchMatrix(selectedTypeId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Adjust failed');
+      popupApiError(err, 'Adjust failed');
     }
   };
 
   const handleReset = async () => {
     if (!selectedTypeId || !window.confirm('Reset overrides back to service list prices?')) return;
     try {
-      const res = await api.post('/pricing/reset', { type: selectedTypeId, setting: 'both' });
-      alert(res.data.message);
+      await api.post('/pricing/reset', { type: selectedTypeId, setting: 'both' });
       fetchMatrix(selectedTypeId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Reset failed');
+      popupApiError(err, 'Reset failed');
     }
   };
 
@@ -162,18 +159,17 @@ const Pricing = () => {
       fetchTypes();
       fetchMatrix(selectedTypeId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving patient type');
+      popupApiError(err, 'Error saving patient type');
     }
   };
 
   const handleDeleteType = async (t) => {
     if (!window.confirm(`Delete or deactivate ${t.name}?`)) return;
     try {
-      const res = await api.delete(`/pricing/types/${t._id}`);
-      alert(res.data.message);
+      await api.delete(`/pricing/types/${t._id}`);
       fetchTypes();
     } catch (err) {
-      alert(err.response?.data?.message || 'Delete failed');
+      popupApiError(err, 'Delete failed');
     }
   };
 
@@ -184,7 +180,7 @@ const Pricing = () => {
       setPkgAddForm({ component_service: '', quantity: 1 });
       fetchPackage(selectedPkgId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error adding package component');
+      popupApiError(err, 'Error adding package component');
     }
   };
 
@@ -193,7 +189,7 @@ const Pricing = () => {
       await api.delete(`/pricing/packages/items/${itemId}`);
       fetchPackage(selectedPkgId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error removing component');
+      popupApiError(err, 'Error removing component');
     }
   };
 

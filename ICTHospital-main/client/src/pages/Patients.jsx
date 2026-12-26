@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
+import { popupApiError, notifyError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Search, UserPlus, Eye, Edit, Trash2, Camera, Upload } from 'lucide-react';
 
@@ -94,7 +95,7 @@ const Patients = () => {
         if (videoRef.current) videoRef.current.srcObject = stream;
       }, 60);
     } catch (err) {
-      alert('Unable to access webcam: ' + err.message);
+      notifyError('Unable to access webcam: ' + err.message);
     }
   };
 
@@ -190,13 +191,13 @@ const Patients = () => {
             await savePatient({ ...formData, allow_same_phone: true });
             return;
           } catch (retryErr) {
-            alert(retryErr.response?.data?.message || 'Error saving patient');
+            popupApiError(retryErr, 'Error saving patient');
             return;
           }
         }
         return;
       }
-      alert(err.response?.data?.message || 'Error saving patient');
+      popupApiError(err, 'Error saving patient');
     }
   };
 
@@ -206,7 +207,7 @@ const Patients = () => {
         await api.delete(`/patients/${id}`);
         fetchPatients(search);
       } catch (err) {
-        alert(err.response?.data?.message || 'Error deleting patient');
+        popupApiError(err, 'Error deleting patient');
       }
     }
   };

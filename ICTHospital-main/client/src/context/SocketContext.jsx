@@ -112,7 +112,7 @@ export const SocketProvider = ({ children }) => {
   const fetchNotifications = useCallback(async () => {
     if (!user) return;
     try {
-      const res = await api.get('/notifications?limit=25');
+      const res = await api.get('/notifications?limit=25', { skipErrorToast: true });
       setNotifications(res.data.data || []);
       setUnreadCount(res.data.unreadCount || 0);
     } catch (err) {

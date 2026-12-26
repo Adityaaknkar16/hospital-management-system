@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import { BedDouble, Plus, LogOut, Check, AlertCircle } from 'lucide-react';
 
 const Beds = () => {
@@ -80,7 +81,7 @@ const Beds = () => {
       setShowAdmitModal(false);
       fetchBedsAndAdmissions();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error admitting patient');
+      popupApiError(err, 'Error admitting patient');
     }
   };
 
@@ -99,7 +100,7 @@ const Beds = () => {
       setShowDischargeModal(false);
       fetchBedsAndAdmissions();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error discharging patient');
+      popupApiError(err, 'Error discharging patient');
     }
   };
 

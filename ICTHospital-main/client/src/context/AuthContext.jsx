@@ -18,7 +18,7 @@ export const AuthProvider = ({ children }) => {
         return;
       }
       try {
-        const res = await api.get('/auth/me');
+        const res = await api.get('/auth/me', { skipErrorToast: true });
         if (res.data.success) {
           setUser(res.data.user);
           localStorage.setItem('icthospital_user', JSON.stringify(res.data.user));

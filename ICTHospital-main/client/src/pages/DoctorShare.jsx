@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { useAuth } from '../context/AuthContext';
 import { Handshake, Plus, CheckCircle, DollarSign, Trash2, Users } from 'lucide-react';
@@ -70,23 +71,21 @@ const DoctorShare = () => {
   const handleApprove = async () => {
     if (selectedIds.length === 0) return;
     try {
-      const res = await api.post('/doctor-share/approve', { ids: selectedIds });
-      alert(res.data.message);
+      await api.post('/doctor-share/approve', { ids: selectedIds });
       fetchReport();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error approving shares');
+      popupApiError(err, 'Error approving shares');
     }
   };
 
   const handlePay = async () => {
     if (selectedIds.length === 0) return;
     try {
-      const res = await api.post('/doctor-share/pay', { ids: selectedIds, reference: payoutRef });
-      alert(res.data.message);
+      await api.post('/doctor-share/pay', { ids: selectedIds, reference: payoutRef });
       setPayoutRef('');
       fetchReport();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error paying out shares');
+      popupApiError(err, 'Error paying out shares');
     }
   };
 
@@ -98,7 +97,7 @@ const DoctorShare = () => {
       setPolicyForm({ name: '', notes: '', doctor_percent: 50 });
       fetchPolicies();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error creating policy');
+      popupApiError(err, 'Error creating policy');
     }
   };
 
@@ -108,7 +107,7 @@ const DoctorShare = () => {
       await api.delete(`/doctor-share/policies/${id}`);
       fetchPolicies();
     } catch (err) {
-      alert(err.response?.data?.message || 'Unable to delete policy');
+      popupApiError(err, 'Unable to delete policy');
     }
   };
 
@@ -120,7 +119,7 @@ const DoctorShare = () => {
       setRuleForm({ service: '', department: '', patient_type: '', doctor_percent: 50, referral_percent: 0 });
       fetchPolicies();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error adding rule');
+      popupApiError(err, 'Error adding rule');
     }
   };
 
@@ -129,7 +128,7 @@ const DoctorShare = () => {
       await api.delete(`/doctor-share/rules/${ruleId}`);
       fetchPolicies();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error deleting rule');
+      popupApiError(err, 'Error deleting rule');
     }
   };
 
@@ -145,7 +144,7 @@ const DoctorShare = () => {
       setAssignPolicy(null);
       fetchPolicies();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error assigning doctors');
+      popupApiError(err, 'Error assigning doctors');
     }
   };
 

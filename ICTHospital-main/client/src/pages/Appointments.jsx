@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
 import { Calendar, Plus, Clock, User, CheckCircle, XCircle, Video } from 'lucide-react';
@@ -81,7 +82,7 @@ const Appointments = () => {
       setShowModal(false);
       fetchAppointments();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error booking appointment');
+      popupApiError(err, 'Error booking appointment');
     }
   };
 
@@ -117,7 +118,7 @@ const Appointments = () => {
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
       fetchAppointments();
     } catch (err) {
-      alert(err.response?.data?.message || 'Unable to launch video consultation room');
+      popupApiError(err, 'Unable to launch video consultation room');
     }
   };
 
@@ -127,7 +128,7 @@ const Appointments = () => {
         await api.delete(`/appointments/${id}`);
         fetchAppointments();
       } catch (err) {
-        alert(err.response?.data?.message || 'Error cancelling appointment');
+        popupApiError(err, 'Error cancelling appointment');
       }
     }
   };

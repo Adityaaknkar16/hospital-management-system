@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
@@ -69,7 +70,7 @@ const Radiology = () => {
         api.get('/patients?limit=200'),
         api.get('/doctors'),
         api.get('/invoices/services/all'),
-        api.get('/staff/department-assignable').catch(() => null),
+        api.get('/staff/department-assignable', { skipErrorToast: true }).catch(() => null),
       ]);
 
       setOrders(ordRes.data.data || []);
@@ -112,7 +113,7 @@ const Radiology = () => {
       setOrderForm({ patient: '', doctor: '', assigned_to: '', exams: [], urgent: false, clinical_notes: '', bill: true });
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error placing radiology order');
+      popupApiError(err, 'Error placing radiology order');
     }
   };
 
@@ -121,7 +122,7 @@ const Radiology = () => {
       await api.put(`/radiology/${id}`, { action });
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Workflow update failed');
+      popupApiError(err, 'Workflow update failed');
     }
   };
 
@@ -144,17 +145,16 @@ const Radiology = () => {
       setActiveOrder(null);
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving report');
+      popupApiError(err, 'Error saving report');
     }
   };
 
   const handleBill = async (id) => {
     try {
-      const res = await api.post(`/radiology/${id}/bill`);
-      alert(res.data.message);
+      await api.post(`/radiology/${id}/bill`);
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Unable to bill radiology exam');
+      popupApiError(err, 'Unable to bill radiology exam');
     }
   };
 
@@ -170,7 +170,7 @@ const Radiology = () => {
       setEditingExam(null);
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving exam');
+      popupApiError(err, 'Error saving exam');
     }
   };
 

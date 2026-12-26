@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Contact, Plus, Edit, Trash2, Search } from 'lucide-react';
 
@@ -72,7 +73,7 @@ const Staff = () => {
       setShowModal(false);
       fetchStaff();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving staff member');
+      popupApiError(err, 'Error saving staff member');
     }
   };
 
@@ -82,7 +83,7 @@ const Staff = () => {
       await api.delete(`/staff/${activeType}/${id}`);
       fetchStaff();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error deleting staff member');
+      popupApiError(err, 'Error deleting staff member');
     }
   };
 

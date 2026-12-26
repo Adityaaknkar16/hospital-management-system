@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Building2, Plus, Edit, Trash2, Sparkles } from 'lucide-react';
 
@@ -35,15 +36,14 @@ const Departments = () => {
     e.preventDefault();
     try {
       if (editing) {
-        const res = await api.put(`/departments/${editing._id}`, form);
-        alert(res.data.message);
+        await api.put(`/departments/${editing._id}`, form);
       } else {
         await api.post('/departments', form);
       }
       setShowModal(false);
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving department');
+      popupApiError(err, 'Error saving department');
     }
   };
 
@@ -53,17 +53,16 @@ const Departments = () => {
       await api.delete(`/departments/${dept._id}`);
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Unable to delete department');
+      popupApiError(err, 'Unable to delete department');
     }
   };
 
   const handleAdopt = async () => {
     try {
-      const res = await api.post('/departments/adopt');
-      alert(res.data.message);
+      await api.post('/departments/adopt');
       fetchAll();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error adopting departments');
+      popupApiError(err, 'Error adopting departments');
     }
   };
 

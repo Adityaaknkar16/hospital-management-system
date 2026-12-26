@@ -59,14 +59,14 @@ const Dashboard = () => {
     try {
       const today = new Date().toISOString().split('T')[0];
       const [patientsRes, apptsRes, bedsRes, accountingRes, medAlertRes, labReportRes, opdQueueRes, rxRes] = await Promise.all([
-        api.get('/patients?limit=5').catch(() => null),
-        api.get(`/appointments?date=${today}`).catch(() => null),
-        api.get('/reports/occupancy').catch(() => null),
-        api.get('/accounting/summary').catch(() => null),
-        api.get('/medicines/alerts').catch(() => null),
-        api.get('/reports/lab').catch(() => null),
-        api.get('/opd/queue').catch(() => null),
-        api.get('/prescriptions').catch(() => null),
+        api.get('/patients?limit=5', { skipErrorToast: true }).catch(() => null),
+        api.get(`/appointments?date=${today}`, { skipErrorToast: true }).catch(() => null),
+        api.get('/reports/occupancy', { skipErrorToast: true }).catch(() => null),
+        api.get('/accounting/summary', { skipErrorToast: true }).catch(() => null),
+        api.get('/medicines/alerts', { skipErrorToast: true }).catch(() => null),
+        api.get('/reports/lab', { skipErrorToast: true }).catch(() => null),
+        api.get('/opd/queue', { skipErrorToast: true }).catch(() => null),
+        api.get('/prescriptions', { skipErrorToast: true }).catch(() => null),
       ]);
 
       setStats({
@@ -504,7 +504,7 @@ const Dashboard = () => {
                               <button
                                 type="button"
                                 className="btn btn-primary btn-sm"
-                                onClick={() => openAuthenticatedReportFile(`/lab/${order._id}/report-file`, order.report_file?.original_name || `${order.order_number}.pdf`)}
+                                onClick={() => openAuthenticatedReportFile(`/lab/${order._id}/report-file`, order.report_file?.original_name || `${order.order_number}.pdf`).catch(() => {})}
                               >
                                 Report File
                               </button>

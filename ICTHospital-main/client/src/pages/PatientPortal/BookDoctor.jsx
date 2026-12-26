@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api/axios';
+import { popupApiError, notifyWarning } from '../../utils/actionPopup';
 import ModalDialog from '../../components/ModalDialog';
 import {
   MapPin,
@@ -47,11 +48,11 @@ const BookDoctor = () => {
 
   // Load departments (via patient-accessible portal route) & enabled payment gateways
   useEffect(() => {
-    api.get('/portal/departments')
+    api.get('/portal/departments', { skipErrorToast: true })
       .then((res) => setDepartments(res.data.data || []))
       .catch(() => {});
 
-    api.get('/portal/payment-options')
+    api.get('/portal/payment-options', { skipErrorToast: true })
       .then((res) => {
         if (res.data?.data) {
           setPaymentOptions(res.data.data);
@@ -89,11 +90,11 @@ const BookDoctor = () => {
     if (!selectedDoctor) return;
     setSelectedSlot(null);
 
-    api.get(`/portal/wait-estimate/${selectedDoctor._id}?date=${selectedDate}`)
+    api.get(`/portal/wait-estimate/${selectedDoctor._id}?date=${selectedDate}`, { skipErrorToast: true })
       .then((res) => setQueueEstimate(res.data.data))
       .catch(() => {});
 
-    api.get(`/portal/free-slots/${selectedDoctor._id}?date=${selectedDate}`)
+    api.get(`/portal/free-slots/${selectedDoctor._id}?date=${selectedDate}`, { skipErrorToast: true })
       .then((res) => {
         setFreeSlots(res.data.data || []);
         setFreeSlotsMsg(res.data.message || '');
@@ -109,7 +110,7 @@ const BookDoctor = () => {
   const handleProceedToPayment = (e) => {
     e.preventDefault();
     if (!selectedDoctor) {
-      alert('Please select a physician from the list');
+      notifyWarning('Please select a physician from the list');
       return;
     }
     setPaymentMode('online');
@@ -135,7 +136,7 @@ const BookDoctor = () => {
       setConfirmedBooking(res.data.data);
       setShowPaymentModal(false);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error booking appointment');
+      popupApiError(err, 'Error booking appointment');
     } finally {
       setProcessing(false);
     }

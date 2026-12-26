@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import ModalDialog from '../components/ModalDialog';
@@ -101,7 +102,7 @@ const Prescriptions = () => {
         api.get('/patients?limit=100'),
         api.get('/doctors'),
         api.get('/medicines'),
-        api.get('/staff/department-assignable').catch(() => null),
+        api.get('/staff/department-assignable', { skipErrorToast: true }).catch(() => null),
       ]);
       setPatients(pRes.data.data || []);
       setDoctors(dRes.data.data || []);
@@ -232,7 +233,7 @@ const Prescriptions = () => {
       });
       fetchPrescriptions(searchQuery);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error creating prescription');
+      popupApiError(err, 'Error creating prescription');
     }
   };
 

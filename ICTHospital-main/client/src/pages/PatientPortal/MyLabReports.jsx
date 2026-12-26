@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
+import { popupApiError } from '../../utils/actionPopup';
 import { useSocket } from '../../context/SocketContext';
 import ModalDialog from '../../components/ModalDialog';
 import { openAuthenticatedReportFile } from '../../utils/blobFile';
@@ -66,14 +67,13 @@ const MyLabReports = () => {
     if (!payingOrder) return;
     setPaying(true);
     try {
-      const res = await api.post(`/portal/my-lab-reports/${payingOrder._id}/pay`, {
+      await api.post(`/portal/my-lab-reports/${payingOrder._id}/pay`, {
         payment_method: 'mock_card',
       });
-      alert(res.data.message || 'Payment authorized! Results are now unlocked.');
       setPayingOrder(null);
       fetchReports();
     } catch (err) {
-      alert(err.response?.data?.message || 'Payment authorization failed');
+      popupApiError(err, 'Payment authorization failed');
     } finally {
       setPaying(false);
     }
@@ -156,7 +156,7 @@ const MyLabReports = () => {
                               openAuthenticatedReportFile(
                                 order.report_file_url,
                                 order.report_file_name || `${order.order_number}-report`
-                              ).catch((err) => alert(err.response?.data?.message || 'Unable to open report file'));
+                              ).catch((err) => popupApiError(err, 'Unable to open report file'));
                             }}
                           >
                             Open Uploaded File

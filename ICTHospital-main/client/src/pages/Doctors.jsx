@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Plus, Calendar, Edit, Trash2, Clock } from 'lucide-react';
 
@@ -93,7 +94,7 @@ const Doctors = () => {
       setShowModal(false);
       fetchDoctors();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving doctor');
+      popupApiError(err, 'Error saving doctor');
     }
   };
 
@@ -103,7 +104,7 @@ const Doctors = () => {
         await api.delete(`/doctors/${id}`);
         fetchDoctors();
       } catch (err) {
-        alert(err.response?.data?.message || 'Error deleting doctor');
+        popupApiError(err, 'Error deleting doctor');
       }
     }
   };
@@ -116,7 +117,7 @@ const Doctors = () => {
       setScheduleDoc(res.data.data);
       fetchDoctors();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error adding weekly slot');
+      popupApiError(err, 'Error adding weekly slot');
     }
   };
 
@@ -127,7 +128,7 @@ const Doctors = () => {
       setScheduleDoc(res.data.data);
       fetchDoctors();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error removing slot');
+      popupApiError(err, 'Error removing slot');
     }
   };
 
@@ -139,7 +140,7 @@ const Doctors = () => {
       setBlockForm({ date: '', start_time: '', end_time: '', reason: '' });
       fetchDoctors();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error blocking date');
+      popupApiError(err, 'Error blocking date');
     }
   };
 
@@ -149,7 +150,7 @@ const Doctors = () => {
       setScheduleDoc(res.data.data);
       fetchDoctors();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error removing block');
+      popupApiError(err, 'Error removing block');
     }
   };
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios';
+import { popupApiError, notifyWarning } from '../utils/actionPopup';
 import { useSocket } from '../context/SocketContext';
 import { openAuthenticatedReportFile } from '../utils/blobFile';
 import {
@@ -104,6 +105,7 @@ const Consultations = () => {
     const validPharmCount = (form.pharmacy_items || []).filter((it) => String(it.medicine_name || '').trim()).length;
     if (form.lab_test_ids.length === 0 && form.radiology_exam_ids.length === 0 && validPharmCount === 0) {
       setStatusMessage('Please select at least one Lab test, Radiology exam, or Pharmacy medication first.');
+      notifyWarning('Please select at least one Lab test, Radiology exam, or Pharmacy medication first.');
       return;
     }
     try {
@@ -130,7 +132,7 @@ const Consultations = () => {
           'Referrals sent live to appointed Department Staff, OPD Queue, and Dashboard.'
       );
     } catch (err) {
-      alert(err.response?.data?.message || 'Error ordering referrals');
+      popupApiError(err, 'Error ordering referrals');
     } finally {
       setSaving(false);
     }
@@ -188,8 +190,8 @@ const Consultations = () => {
       setLoading(true);
       const [res, staffRes, medRes] = await Promise.all([
         api.get(`/consultations/visit/${id}`),
-        api.get('/staff/department-assignable').catch(() => null),
-        api.get('/medicines').catch(() => null),
+        api.get('/staff/department-assignable', { skipErrorToast: true }).catch(() => null),
+        api.get('/medicines', { skipErrorToast: true }).catch(() => null),
       ]);
       const d = res.data.data;
       setVisitData(d);
@@ -232,7 +234,7 @@ const Consultations = () => {
         template_name: '',
       });
     } catch (err) {
-      alert(err.response?.data?.message || 'Unable to load consultation visit');
+      popupApiError(err, 'Unable to load consultation visit');
     } finally {
       setLoading(false);
     }
@@ -267,7 +269,7 @@ const Consultations = () => {
       await api.delete(`/consultations/templates/${tplId}`);
       fetchVisit(appointmentId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error deleting template');
+      popupApiError(err, 'Error deleting template');
     }
   };
 
@@ -278,7 +280,7 @@ const Consultations = () => {
       setStatusMessage(res.data.message);
       await fetchVisit(appointmentId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving consultation');
+      popupApiError(err, 'Error saving consultation');
     } finally {
       setSaving(false);
     }
@@ -1085,7 +1087,7 @@ const Consultations = () => {
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        onClick={() => openAuthenticatedReportFile(`/lab/${lo._id}/report-file`, lo.report_file?.original_name || `${lo.order_number}.pdf`)}
+                        onClick={() => openAuthenticatedReportFile(`/lab/${lo._id}/report-file`, lo.report_file?.original_name || `${lo.order_number}.pdf`).catch(() => {})}
                       >
                         Open Report
                       </button>

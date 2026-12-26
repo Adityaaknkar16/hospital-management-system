@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import { DollarSign, Plus, ArrowUpRight, ArrowDownRight, TrendingUp } from 'lucide-react';
 
 const Accounting = () => {
@@ -50,7 +51,7 @@ const Accounting = () => {
       setIncomeForm({ sector: '', amount: 0, description: '' });
       fetchAccountingData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error recording income');
+      popupApiError(err, 'Error recording income');
     }
   };
 
@@ -62,7 +63,7 @@ const Accounting = () => {
       setExpenseForm({ sector: '', amount: 0, description: '', paid_to: '' });
       fetchAccountingData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error recording expense');
+      popupApiError(err, 'Error recording expense');
     }
   };
 

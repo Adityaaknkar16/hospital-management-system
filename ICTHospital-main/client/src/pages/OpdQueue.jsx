@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
+import { popupApiError, notifyWarning } from '../utils/actionPopup';
 import { openAuthenticatedReportFile } from '../utils/blobFile';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
@@ -255,7 +256,7 @@ const OpdQueue = () => {
       setShowWalkInModal(false);
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error generating token');
+      popupApiError(err, 'Error generating token');
     }
   };
 
@@ -278,7 +279,7 @@ const OpdQueue = () => {
       setShowVitalsModal(false);
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error during check-in');
+      popupApiError(err, 'Error during check-in');
     }
   };
 
@@ -287,14 +288,14 @@ const OpdQueue = () => {
       await api.post(`/opd/${id}/call-in`);
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error updating status');
+      popupApiError(err, 'Error updating status');
     }
   };
 
   const handleCallNext = async () => {
     const docId = selectedDoctor || (doctors.length > 0 ? doctors[0]._id : null);
     if (!docId) {
-      alert('Please select a doctor clinic to call the next patient.');
+      notifyWarning('Please select a doctor clinic to call the next patient.');
       return;
     }
     try {
@@ -311,7 +312,7 @@ const OpdQueue = () => {
       }
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'No waiting patients found for this clinic');
+      popupApiError(err, 'No waiting patients found for this clinic');
     }
   };
 
@@ -320,7 +321,7 @@ const OpdQueue = () => {
       await api.post(`/opd/${id}/skip`);
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error skipping patient');
+      popupApiError(err, 'Error skipping patient');
     }
   };
 
@@ -330,7 +331,7 @@ const OpdQueue = () => {
       await api.post(`/opd/${id}/no-show`);
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error marking no-show');
+      popupApiError(err, 'Error marking no-show');
     }
   };
 
@@ -339,7 +340,7 @@ const OpdQueue = () => {
       await api.post(`/opd/${id}/priority`, { priority });
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error updating priority');
+      popupApiError(err, 'Error updating priority');
     }
   };
 
@@ -351,7 +352,7 @@ const OpdQueue = () => {
       }
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error completing consultation');
+      popupApiError(err, 'Error completing consultation');
     }
   };
 
@@ -361,7 +362,7 @@ const OpdQueue = () => {
       setNotice(res.data?.message || 'Patient set to Awaiting Reports; doctor can call next patient.');
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error updating status');
+      popupApiError(err, 'Error updating status');
     }
   };
 
@@ -372,7 +373,7 @@ const OpdQueue = () => {
       fetchQueue();
       if (activeTab === 'history') fetchHistory();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error billing visit');
+      popupApiError(err, 'Error billing visit');
     }
   };
 
@@ -384,7 +385,7 @@ const OpdQueue = () => {
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
       fetchQueue();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error creating video room');
+      popupApiError(err, 'Error creating video room');
     }
   };
 
@@ -402,7 +403,7 @@ const OpdQueue = () => {
       setNotice('Visit fee rule saved.');
       fetchVisitFees();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to save visit fee rule');
+      popupApiError(err, 'Failed to save visit fee rule');
     }
   };
 
@@ -412,7 +413,7 @@ const OpdQueue = () => {
       await api.delete(`/opd/visit-fees/${id}`);
       fetchVisitFees();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to delete visit fee rule');
+      popupApiError(err, 'Failed to delete visit fee rule');
     }
   };
 
@@ -975,7 +976,7 @@ const OpdQueue = () => {
                                   type="button"
                                   className="btn btn-secondary btn-sm"
                                   style={{ fontSize: '0.72rem', padding: '1px 6px', width: 'fit-content' }}
-                                  onClick={() => openAuthenticatedReportFile(`/lab/${lo._id}/report-file`, `${lo.order_number}.pdf`)}
+                                  onClick={() => openAuthenticatedReportFile(`/lab/${lo._id}/report-file`, `${lo.order_number}.pdf`).catch(() => {})}
                                 >
                                   Open Report
                                 </button>

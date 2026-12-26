@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Lock, BookOpen, CheckCircle, Download, Printer } from 'lucide-react';
 
@@ -82,15 +83,14 @@ const FrontDeskCash = () => {
   const handleCloseShift = async (e) => {
     e.preventDefault();
     try {
-      const res = await api.post('/cash/close', {
+      await api.post('/cash/close', {
         ...closeForm,
         user_id: targetUserId || undefined,
       });
-      alert(res.data.message);
       setCloseForm({ shift: 'Morning', counted_cash: '', notes: '' });
       fetchCashClose();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error closing shift');
+      popupApiError(err, 'Error closing shift');
     }
   };
 
@@ -99,7 +99,7 @@ const FrontDeskCash = () => {
       const res = await api.get(`/cash/close/${id}`);
       setSlipData(res.data.data);
     } catch (err) {
-      alert(err.response?.data?.message || 'Unable to load shift close slip');
+      popupApiError(err, 'Unable to load shift close slip');
     }
   };
 
@@ -124,12 +124,11 @@ const FrontDeskCash = () => {
     e.preventDefault();
     if (!selectedPatientId) return;
     try {
-      const res = await api.post(`/cash/settlement/${selectedPatientId}`, settleForm);
-      alert(res.data.message);
+      await api.post(`/cash/settlement/${selectedPatientId}`, settleForm);
       setSettleForm({ amount: '', payment_mode: 'Cash', reference: '', write_off: '', write_off_reason: '' });
       fetchSettlement(selectedPatientId);
     } catch (err) {
-      alert(err.response?.data?.message || 'Settlement failed');
+      popupApiError(err, 'Settlement failed');
     }
   };
 

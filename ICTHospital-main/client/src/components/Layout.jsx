@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import NotificationBell from './NotificationBell';
 import {
   LayoutDashboard,
@@ -48,7 +49,7 @@ const Layout = () => {
 
   useEffect(() => {
     if (!isPatient && user) {
-      api.get('/branches').then((r) => setBranches(r.data.data || [])).catch(() => {});
+      api.get('/branches', { skipErrorToast: true }).then((r) => setBranches(r.data.data || [])).catch(() => {});
     }
   }, [isPatient, user]);
 
@@ -59,7 +60,7 @@ const Layout = () => {
       if (branchId) localStorage.setItem('icthospital_branch', branchId);
       else localStorage.removeItem('icthospital_branch');
     } catch (err) {
-      alert(err.response?.data?.message || 'Unable to switch branch');
+      popupApiError(err, 'Unable to switch branch');
     }
   };
 

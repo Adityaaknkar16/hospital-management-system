@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
+import { popupApiError } from '../utils/actionPopup';
 import ModalDialog from '../components/ModalDialog';
 import { Plus, Save, Building2, CreditCard, Trash2, CheckCircle, XCircle, Users } from 'lucide-react';
 
@@ -82,9 +83,8 @@ const Settings = () => {
     e.preventDefault();
     try {
       await api.put('/settings', settings);
-      alert('Hospital configuration saved successfully!');
     } catch (err) {
-      alert(err.response?.data?.message || 'Error updating settings');
+      popupApiError(err, 'Error updating settings');
     }
   };
 
@@ -96,7 +96,7 @@ const Settings = () => {
       setUserForm({ firstname: '', lastname: '', login: '', email: '', password: '', group: 'receptionist' });
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error creating user');
+      popupApiError(err, 'Error creating user');
     }
   };
 
@@ -122,9 +122,8 @@ const Settings = () => {
         role,
         permissions: matrixData.matrix[role] || [],
       });
-      alert(`Permissions updated for role: ${role}`);
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving role permissions');
+      popupApiError(err, 'Error saving role permissions');
     }
   };
 
@@ -139,7 +138,7 @@ const Settings = () => {
       setShowBranchModal(false);
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving branch');
+      popupApiError(err, 'Error saving branch');
     }
   };
 
@@ -150,7 +149,7 @@ const Settings = () => {
       setAssignBranch(null);
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error assigning branch users');
+      popupApiError(err, 'Error assigning branch users');
     }
   };
 
@@ -165,7 +164,7 @@ const Settings = () => {
       setShowGatewayModal(false);
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error saving payment gateway');
+      popupApiError(err, 'Error saving payment gateway');
     }
   };
 
@@ -174,7 +173,7 @@ const Settings = () => {
       await api.post(`/gateways/${gw._id}/${gw.status === 'enabled' ? 'disable' : 'enable'}`);
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to toggle gateway');
+      popupApiError(err, 'Failed to toggle gateway');
     }
   };
 
@@ -184,7 +183,7 @@ const Settings = () => {
       await api.delete(`/gateways/${gw._id}`);
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error deleting gateway');
+      popupApiError(err, 'Error deleting gateway');
     }
   };
 
